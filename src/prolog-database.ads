@@ -30,7 +30,8 @@ package Prolog.Database is
    type Pred_Rec is record
       Name      : Atom_Id;
       Arity     : Natural;
-      Clauses   : Clause_Vectors.Vector;
+      Front     : Clause_Vectors.Vector;   --  asserta'd, newest last
+      Back      : Clause_Vectors.Vector;   --  consulted and assertz'd
       Dynamic   : Boolean := False;
       Multifile : Boolean := False;
       Library   : Boolean := False;   --  from the prelude; user may replace
@@ -38,6 +39,9 @@ package Prolog.Database is
       Load_Mark : Natural := 0;       --  consult run that last touched it
       Discontiguous : Boolean := False;
       Warned    : Boolean := False;   --  discontiguity already reported
+      Defined   : Boolean := False;
+      --  Has had a clause since it was created or last abolished. Its
+      --  clauses may all be retracted; it still exists.
    end record;
    type Pred_Access is access Pred_Rec;
 
@@ -56,9 +60,23 @@ package Prolog.Database is
      return Boolean;
    --  Alive at Gen and compatible with Key.
 
-   function Next_Match (P : Pred_Access; From : Positive; Key : Cell;
-                        Gen : Natural) return Natural;
-   --  The first matching clause index at or after From, or 0.
+   --  Clause positions. A clause keeps its position for life, so a
+   --  choicepoint can hold one while asserta/1 adds clauses in front:
+   --  Back (I) is at position I and Front (I) at position -I, and the
+   --  order is -Front'Length .. -1, then 1 .. Back'Length. 0 means none.
+   subtype Clause_Pos is Integer;
+
+   function First (P : Pred_Access) return Clause_Pos;
+   function Next (P : Pred_Access; Pos : Clause_Pos) return Clause_Pos;
+   function Clause_At (P : Pred_Access; Pos : Clause_Pos) return Clause_Access
+     with Pre => Pos /= 0;
+
+   function Next_Match (P : Pred_Access; From : Clause_Pos; Key : Cell;
+                        Gen : Natural) return Clause_Pos;
+   --  The first matching clause at or after From (0: none), or 0.
+
+   function Is_Empty (P : Pred_Access) return Boolean;
+   --  No clauses, alive or dead.
 
    procedure Add_Clause (P : Pred_Access; Head, Body_T : Cell;
                          At_End : Boolean := True;

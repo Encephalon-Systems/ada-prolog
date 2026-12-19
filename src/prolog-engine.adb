@@ -68,7 +68,7 @@ package body Prolog.Engine is
       Cut_B       : Natural := 0;
       Pred        : Pred_Access := null;
       Key         : Cell;
-      Next_Clause : Natural := 0;
+      Next_Clause : Clause_Pos := 0;
       Gen         : Natural := 0;
       Catcher     : Cell;
       Recovery    : Cell;
@@ -235,7 +235,7 @@ package body Prolog.Engine is
 
    function Is_Known (P : Pred_Access) return Boolean is
      (P /= null and then (P.Dynamic or else P.Multifile
-                          or else not P.Clauses.Is_Empty));
+                          or else P.Defined));
 
    function Call_User (G : Cell; Name : Atom_Id; Arity : Natural)
      return Boolean is
@@ -253,14 +253,14 @@ package body Prolog.Engine is
            (if Arity > 0 then Key_Of (Deref (Arg (G, 1)))
             else (T => Ref, Addr => 0));
          Gen : constant Natural := Generation;
-         I   : constant Natural := Next_Match (P, 1, Key, Gen);
-         J   : Natural;
+         I   : constant Clause_Pos := Next_Match (P, First (P), Key, Gen);
+         J   : Clause_Pos;
          H   : constant Natural := C_Top;
       begin
          if I = 0 then
             return False;
          end if;
-         J := Next_Match (P, I + 1, Key, Gen);
+         J := Next_Match (P, Next (P, I), Key, Gen);
          if J /= 0 then
             declare
                CP : Choicepoint :=
@@ -270,7 +270,7 @@ package body Prolog.Engine is
                Push_CP (CP);
             end;
          end if;
-         return Try_Clause (G, P.Clauses (I), H);
+         return Try_Clause (G, Clause_At (P, I), H);
       end;
    end Call_User;
 
@@ -590,9 +590,9 @@ package body Prolog.Engine is
             case CP.Kind is
                when Clauses =>
                   declare
-                     I : constant Natural := CP.Next_Clause;
-                     J : constant Natural :=
-                       Next_Match (CP.Pred, I + 1, CP.Key, CP.Gen);
+                     I : constant Clause_Pos := CP.Next_Clause;
+                     J : constant Clause_Pos :=
+                       Next_Match (CP.Pred, Next (CP.Pred, I), CP.Key, CP.Gen);
                   begin
                      if J = 0 then
                         Cut (K - 1);
@@ -600,7 +600,7 @@ package body Prolog.Engine is
                         CPs (K).Next_Clause := J;
                      end if;
                      Cur := CP.Cont;
-                     if Try_Clause (CP.Goal, CP.Pred.Clauses (I), K - 1) then
+                     if Try_Clause (CP.Goal, Clause_At (CP.Pred, I), K - 1) then
                         return True;
                      end if;
                   end;
@@ -895,7 +895,8 @@ package body Prolog.Engine is
    --  Database built-ins
    ---------------------------------------------------------------------
 
-   procedure Split_Clause (T : Cell; Head, Body_T : out Cell) is
+   procedure Split_Clause (T : Cell; Head, Body_T : out Cell;
+                           Check_Body : Boolean := True) is
       X : constant Cell := Deref (T);
    begin
       if Is_Struct (X, Known.Neck, 2) then
@@ -913,14 +914,35 @@ package body Prolog.Engine is
       elsif not Is_Callable (Head) then
          Type_Error ("callable", Head);
       end if;
-      if Body_T.T in Int | Flt then
+      if Check_Body and then Body_T.T in Int | Flt then
          Type_Error ("callable", Body_T);
       end if;
    end Split_Clause;
 
-   procedure Check_Modifiable (Name : Atom_Id; Arity : Natural) is
+   --  A static procedure: a built-in, a library predicate, or one with
+   --  clauses that was not declared dynamic (consulted, not asserted).
+   --  ISO 8.9: assert, retract and abolish may not change one, and
+   --  clause/2 may not look into one.
+   function Is_Static (Name : Atom_Id; Arity : Natural) return Boolean is
+      P : constant Pred_Access := Find (Name, Arity);
+   begin
+      return Is_Builtin (Name, Arity) or else Is_Control (Name, Arity)
+        or else (P /= null and then not P.Dynamic
+                 and then (P.Library or else P.Defined));
+   end Is_Static;
+
+   procedure Check_Not_Builtin (Name : Atom_Id; Arity : Natural) is
+      --  For consult and declarations, which may (re)define user and
+      --  library predicates but not built-ins.
    begin
       if Is_Builtin (Name, Arity) or else Is_Control (Name, Arity) then
+         Permission_Error ("modify", "static_procedure", PI_Of (Name, Arity));
+      end if;
+   end Check_Not_Builtin;
+
+   procedure Check_Modifiable (Name : Atom_Id; Arity : Natural) is
+   begin
+      if Is_Static (Name, Arity) then
          Permission_Error ("modify", "static_procedure", PI_Of (Name, Arity));
       end if;
    end Check_Modifiable;
@@ -933,7 +955,7 @@ package body Prolog.Engine is
       declare
          P : constant Pred_Access := Get (Name_Of (Head), Arity_Of (Head));
       begin
-         if not P.Dynamic and then P.Clauses.Is_Empty then
+         if not P.Dynamic and then not P.Defined then
             P.Dynamic := True;
          end if;
          Add_Clause (P, Head, Body_T, At_End);
@@ -962,52 +984,95 @@ package body Prolog.Engine is
                         More : out Boolean) return Boolean is
       Head, Body_T : Cell;
    begin
-      Split_Clause (Args (1), Head, Body_T);
+      --  A body that is not callable cannot match any clause: fail.
+      Split_Clause (Args (1), Head, Body_T, Check_Body => False);
       More := False;
       declare
          P   : constant Pred_Access := Pred_Of (Head);
          Key : constant Cell :=
            (if Head.T = Str then Key_Of (Deref (Arg (Head, 1)))
             else (T => Ref, Addr => 0));
-         I   : Natural;
+         I   : Clause_Pos;
          Mark : constant Natural := Trail_Top;
       begin
+         Check_Modifiable (Name_Of (Head), Arity_Of (Head));
          if P = null then
             return False;
          end if;
-         if not P.Dynamic then
-            Check_Modifiable (Name_Of (Head), Arity_Of (Head));
-         end if;
-         I := (if State = 0 then 1 else Natural (State));
+         I := (if State = 0 then First (P) else Clause_Pos (State));
          loop
             I := Next_Match (P, I, Key, Gen);
             if I = 0 then
                return False;
             end if;
             declare
-               C : constant Clause_Access := P.Clauses (I);
+               C : constant Clause_Access := Clause_At (P, I);
                T : constant Cell := Load (C.Term);
             begin
                if Unify (Arg (T, 1), Head) and then Unify (Arg (T, 2), Body_T)
                then
                   Erase (C);
-                  State := LLI (I + 1);
-                  More := Next_Match (P, I + 1, Key, Gen) /= 0;
+                  State := LLI (Next (P, I));
+                  More := Next_Match (P, Next (P, I), Key, Gen) /= 0;
                   return True;
                end if;
                Undo_To (Mark);
             end;
-            I := I + 1;
+            I := Next (P, I);
          end loop;
       end;
    end BI_Retract;
+
+   --  retractall/1: remove every clause whose head unifies with Head. An
+   --  unknown predicate becomes an empty dynamic one. Errors name
+   --  retract/1, as Scryer's do.
+   function BI_Retractall (Args : Cell_Array) return Boolean is
+      Head : Cell := Deref (Args (1));
+   begin
+      Set_Context (Intern ("retract"), 1);
+      if Is_Struct (Head, Known.Colon, 2) then
+         Head := Deref (Arg (Head, 2));
+      end if;
+      declare
+         P    : constant Pred_Access := Pred_Of (Head);
+         Gen  : constant Natural := Generation;
+         Mark : constant Natural := Trail_Top;
+         Key  : constant Cell :=
+           (if Head.T = Str then Key_Of (Deref (Arg (Head, 1)))
+            else (T => Ref, Addr => 0));
+         I    : Clause_Pos;
+      begin
+         Check_Modifiable (Name_Of (Head), Arity_Of (Head));
+         if P = null then
+            Get (Name_Of (Head), Arity_Of (Head)).Dynamic := True;
+            return True;
+         end if;
+         P.Dynamic := True;
+         I := First (P);
+         loop
+            I := Next_Match (P, I, Key, Gen);
+            exit when I = 0;
+            declare
+               C : constant Clause_Access := Clause_At (P, I);
+               T : constant Cell := Load (C.Term);
+            begin
+               if Unify (Arg (T, 1), Head) then
+                  Erase (C);
+               end if;
+               Undo_To (Mark);
+            end;
+            I := Next (P, I);
+         end loop;
+      end;
+      return True;
+   end BI_Retractall;
 
    function BI_Clause (Args : Cell_Array; State : in out LLI; Gen : Natural;
                        More : out Boolean) return Boolean is
       Head : constant Cell := Deref (Args (1));
       B    : constant Cell := Deref (Args (2));
       P    : Pred_Access;
-      I    : Natural;
+      I    : Clause_Pos;
       Mark : constant Natural := Trail_Top;
    begin
       More := False;
@@ -1015,37 +1080,35 @@ package body Prolog.Engine is
          Type_Error ("callable", B);
       end if;
       P := Pred_Of (Head);
-      if P = null then
-         return False;
-      end if;
-      if Is_Builtin (Name_Of (Head), Arity_Of (Head))
-        or else Is_Control (Name_Of (Head), Arity_Of (Head))
-      then
+      if Is_Static (Name_Of (Head), Arity_Of (Head)) then
          Permission_Error ("access", "private_procedure",
                            PI_Of (Name_Of (Head), Arity_Of (Head)));
+      end if;
+      if P = null then
+         return False;
       end if;
       declare
          Key : constant Cell :=
            (if Head.T = Str then Key_Of (Deref (Arg (Head, 1)))
             else (T => Ref, Addr => 0));
       begin
-         I := (if State = 0 then 1 else Natural (State));
+         I := (if State = 0 then First (P) else Clause_Pos (State));
          loop
             I := Next_Match (P, I, Key, Gen);
             if I = 0 then
                return False;
             end if;
             declare
-               T : constant Cell := Load (P.Clauses (I).Term);
+               T : constant Cell := Load (Clause_At (P, I).Term);
             begin
                if Unify (Arg (T, 1), Head) and then Unify (Arg (T, 2), B) then
-                  State := LLI (I + 1);
-                  More := Next_Match (P, I + 1, Key, Gen) /= 0;
+                  State := LLI (Next (P, I));
+                  More := Next_Match (P, Next (P, I), Key, Gen) /= 0;
                   return True;
                end if;
                Undo_To (Mark);
             end;
-            I := I + 1;
+            I := Next (P, I);
          end loop;
       end;
    end BI_Clause;
@@ -1074,10 +1137,12 @@ package body Prolog.Engine is
             P : constant Pred_Access := Find (N.Atom, Natural (A.Ival));
          begin
             if P /= null then
-               if not P.Dynamic and then not P.Clauses.Is_Empty then
-                  Permission_Error ("modify", "static_procedure", PI);
-               end if;
+               --  The procedure ceases to exist (ISO 8.9.4).
                Clear (P);
+               P.Dynamic := False;
+               P.Multifile := False;
+               P.Discontiguous := False;
+               P.Defined := False;
             end if;
          end;
       end;
@@ -1115,7 +1180,7 @@ package body Prolog.Engine is
             elsif A.T /= Int or else A.Ival < 0 then
                Type_Error ("integer", A);
             end if;
-            Check_Modifiable (N.Atom, Natural (A.Ival));
+            Check_Not_Builtin (N.Atom, Natural (A.Ival));
             Action (Get (N.Atom, Natural (A.Ival)));
          end;
       else
@@ -1218,7 +1283,7 @@ package body Prolog.Engine is
       Head, Body_T : Cell;
    begin
       Split_Clause (T, Head, Body_T);
-      Check_Modifiable (Name_Of (Head), Arity_Of (Head));
+      Check_Not_Builtin (Name_Of (Head), Arity_Of (Head));
       declare
          P : constant Pred_Access := Get (Name_Of (Head), Arity_Of (Head));
       begin
@@ -1555,6 +1620,7 @@ package body Prolog.Engine is
       Register ("assert", 1, BI_Assertz'Access);
       Register ("asserta", 1, BI_Asserta'Access);
       Register ("retract", 1, BI_Retract'Access);
+      Register ("retractall", 1, BI_Retractall'Access);
       Register ("clause", 2, BI_Clause'Access);
       Register ("abolish", 1, BI_Abolish'Access);
       Register ("dynamic", 1, BI_Dynamic'Access);

@@ -69,13 +69,39 @@ package body Prolog.Database is
      return Boolean is
      (C.Born <= Gen and then Gen < C.Died and then Same_Key (C.Key, Key));
 
-   function Next_Match (P : Pred_Access; From : Positive; Key : Cell;
-                        Gen : Natural) return Natural is
+   function First (P : Pred_Access) return Clause_Pos is
+     (if not P.Front.Is_Empty then -Natural (P.Front.Length)
+      elsif not P.Back.Is_Empty then 1
+      else 0);
+
+   function Next (P : Pred_Access; Pos : Clause_Pos) return Clause_Pos is
    begin
-      for I in From .. Natural (P.Clauses.Length) loop
-         if Matches (P.Clauses (I), Key, Gen) then
+      if Pos < -1 then
+         return Pos + 1;
+      elsif Pos = -1 then
+         return (if P.Back.Is_Empty then 0 else 1);
+      elsif Pos > 0 and then Pos < Natural (P.Back.Length) then
+         return Pos + 1;
+      else
+         return 0;
+      end if;
+   end Next;
+
+   function Clause_At (P : Pred_Access; Pos : Clause_Pos) return Clause_Access
+   is (if Pos < 0 then P.Front (-Pos) else P.Back (Pos));
+
+   function Is_Empty (P : Pred_Access) return Boolean is
+     (P.Front.Is_Empty and then P.Back.Is_Empty);
+
+   function Next_Match (P : Pred_Access; From : Clause_Pos; Key : Cell;
+                        Gen : Natural) return Clause_Pos is
+      I : Clause_Pos := From;
+   begin
+      while I /= 0 loop
+         if Matches (Clause_At (P, I), Key, Gen) then
             return I;
          end if;
+         I := Next (P, I);
       end loop;
       return 0;
    end Next_Match;
@@ -97,10 +123,11 @@ package body Prolog.Database is
          Code_Index => Code_Index);
    begin
       Gen := Gen + 1;
+      P.Defined := True;
       if At_End then
-         P.Clauses.Append (C);
+         P.Back.Append (C);
       else
-         P.Clauses.Prepend (C);
+         P.Front.Append (C);
       end if;
    end Add_Clause;
 
@@ -114,14 +141,22 @@ package body Prolog.Database is
 
    procedure Clear (P : Pred_Access) is
    begin
-      for C of P.Clauses loop
+      for C of P.Front loop
+         Erase (C);
+      end loop;
+      for C of P.Back loop
          Erase (C);
       end loop;
    end Clear;
 
    function Has_Clauses (P : Pred_Access) return Boolean is
    begin
-      for C of P.Clauses loop
+      for C of P.Front loop
+         if C.Died = Natural'Last then
+            return True;
+         end if;
+      end loop;
+      for C of P.Back loop
          if C.Died = Natural'Last then
             return True;
          end if;

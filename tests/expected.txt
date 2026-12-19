@@ -79,3 +79,17 @@ X = [5.0e-324,5.0e-324,1.0e-6,0.00001,1000000000000000.0,1.0e16,-2.5,0.1,1.79769
 no more.
 T = _886, E = syntax_error('1: operator expected') ;
 no more.
+E1 = error(permission_error(modify,static_procedure,append/3),asserta/1), E2 = error(permission_error(modify,static_procedure,append/3),retract/1), E3 = error(permission_error(access,private_procedure,member/2),clause/2) ;
+no more.
+X = _970, L = [2] ;
+no more.
+E1 = error(permission_error(modify,static_procedure,atom_length/2),retract/1), E2 = error(instantiation_error,retract/1), E3 = error(type_error(callable,3),retract/1) ;
+no more.
+E = error(existence_error(procedure,ab/1),ab/1) ;
+no more.
+X = 1 ;
+no more.
+X = _1087, Y = _1090, L = [1,2], Z = _1112, M = [12,11,1,2] ;
+no more.
+X = _1129, Y = _1137, L = [1,2], B = _1162, M = [22-true,21-true] ;
+no more.

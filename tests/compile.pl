@@ -5,6 +5,9 @@
 :- op(0, xfx, =@=).
 :- dynamic(counter/1).
 :- multifile(hook/1).
+:- dynamic(rule/2).
+rule(f(X, g(Y)), [X, 2.5|Y]) :- X > 1, Y = [z], !.
+rule(same(X, X), "s") :- true ; fail.
 :- set_prolog_flag(double_quotes, codes).
 counter(0).
 color(red). color(green). color(blue).

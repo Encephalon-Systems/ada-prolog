@@ -19,16 +19,20 @@ neg(purple), \+ neg(red), write(yes), nl
 count(N), writeq(N), nl
 findall(N, counter(N), L), writeq(L), nl
 retract(counter(0)), assertz(counter(5)), findall(N, counter(N), L), writeq(L), nl
-catch(assertz(color(pink)), E, (print_message(error, E), writeq(E), nl))
+catch(assertz(color(pink)), E, true), writeq(E), nl
 catch(hook(x), E, true), write(hook_ok), nl
 catch(undefined_thing(x), E, (writeq(E), nl))
 X = (a ===> b ^^ c), writeq(X), nl
 catch(atom_to_term('a =@= b', T, _), E, (writeq(e), nl))
 a ^^ b, write(op_clause), nl
-clause(app(A,B,C), Body), writeq((app(A,B,C) :- Body)), nl, fail ; true
-clause(color(C), true), writeq(C), nl, fail ; true
+catch(clause(app(A,B,C), Body), E, true), writeq(E), nl
+clause(rule(A,B), Body), writeq((rule(A,B) :- Body)), nl, fail ; true
+rule(f(3, g(Q)), L), writeq(Q/L), nl
+retract((rule(same(A,B),S) :- Bd)), writeq(A/B/S/Bd), nl, \+ rule(same(_,_),_), write(gone), nl
 current_prolog_flag(double_quotes, F), writeq(F), nl
 X = "hi", writeq(X), nl
-catch(retract(color(red)), E, true), findall(C, color(C), L), writeq(L), nl
+catch(retract(color(red)), E, true), writeq(E), nl
+catch(clause(color(C), B), E, true), writeq(E), nl
+retractall(counter(_)), assertz(counter(7)), findall(N, counter(N), L), writeq(L), nl
 call_with_inference_limit(nrev([1,2,3,4,5,6,7,8,9,10], R), 1000, Res), writeq(R/Res), nl
 call_with_inference_limit(nrev([1,2,3,4,5,6,7,8,9,10], _), 50, Res), writeq(Res), nl

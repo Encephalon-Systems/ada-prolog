@@ -24,6 +24,15 @@ differ for known reasons:
   Inferences are counted differently (Scryer runs meta-called control
   constructs through library code; adaprolog counts only real calls).
 
+Outside the packs, adaprolog follows ISO where Scryer does not, in two
+known cases:
+
+* `clause(H, 4)` raises `type_error(callable, 4)` (ISO 8.8.1.3). Scryer
+  fails.
+* `clause/2` follows the logical update view: clauses asserted during the
+  iteration are not seen. Scryer sees them, so
+  `clause(p(X), _), asserta(p(0)), fail` loops forever there.
+
 ## Compiler
 
     bin/adaprolog --compile OUT_DIR [-o NAME] [--runtime SRC_DIR] [--no-build] file.pl ...
@@ -156,7 +165,13 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
   spacing rules and its shortest round-trip float format. The digit
   search uses Text_IO; the layout is `Prolog.Float_Layout`.
 * `Prolog.Database`: clauses stored off the heap, with the logical update
-  view through generation numbers, and first-argument keys.
+  view through generation numbers, and first-argument keys. Each clause
+  keeps its position for life (asserta'd clauses count down from -1),
+  so choicepoints stay valid while clauses are added. Consulted
+  predicates are static: assert, retract and abolish raise
+  `permission_error(modify, static_procedure, PI)`, and `clause/2`
+  raises `permission_error(access, private_procedure, PI)`, as in ISO
+  and Scryer.
 * `Prolog.Engine`: a goal stack and a choicepoint stack, with cut by
   choicepoint height. `catch/3`, `findall/3`, and
   `call_with_inference_limit/3` work the way Enkyklios uses them. Also

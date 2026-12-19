@@ -32,3 +32,10 @@ writeq(['a\nb', 'don''t', '', '.', a+'B', [], '{}', '\x01\']), nl.
 op(700, xfx, ===>), op(0, xfx, ===>), findall(P-T, current_op(P, T, -), L), msort(L, M).
 X = [5.0e-324, 4.9e-324, 1.0e-6, 0.00001, 1.0e15, 1.0e16, -2.5, 0.1, 1.7976931348623157e308].
 catch(term_to_atom(T, 'a b'), error(E, _), true).
+catch(asserta(append(a,b,c)), E1, true), catch(retract(append(_,_,_)), E2, true), catch(clause(member(_,_), _), E3, true).
+retractall(rc(_)), \+ rc(_), assertz(rc(1)), assertz(rc(2)), assertz(rc(1)), retractall(rc(1)), findall(X, rc(X), L).
+catch(retractall(atom_length(_,_)), E1, true), catch(retractall(_), E2, true), catch(retractall(3), E3, true).
+assertz(ab(1)), abolish(ab/1), catch(ab(_), E, true).
+assertz(rb(1)), \+ retract((rb(1) :- 4)), retract((rb(X) :- true)).
+assertz(ap(1)), assertz(ap(2)), findall(X, (ap(X), Y is X + 10, asserta(ap(Y))), L), findall(Z, ap(Z), M).
+findall(X, (retract(ap(X)), X < 10, Y is X + 20, asserta(ap(Y))), L), findall(X-B, (clause(ap(X), B), asserta(ap(0))), M).

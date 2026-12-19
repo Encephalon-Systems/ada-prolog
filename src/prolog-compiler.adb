@@ -440,22 +440,27 @@ package body Prolog.Compiler is
    type Clause_Terms is array (Positive range <>) of Cell;
 
    function Alive (P : Pred_Access) return Clause_Terms is
-      N : Natural := 0;
+      --  The clauses alive now, in order, loaded onto the heap.
+      N   : Natural := 0;
+      Pos : Clause_Pos := First (P);
    begin
-      for C of P.Clauses loop
-         if C.Died = Natural'Last then
+      while Pos /= 0 loop
+         if Clause_At (P, Pos).Died = Natural'Last then
             N := N + 1;
          end if;
+         Pos := Next (P, Pos);
       end loop;
       declare
          R : Clause_Terms (1 .. N);
          J : Natural := 0;
       begin
-         for C of P.Clauses loop
-            if C.Died = Natural'Last then
+         Pos := First (P);
+         while Pos /= 0 loop
+            if Clause_At (P, Pos).Died = Natural'Last then
                J := J + 1;
-               R (J) := Load (C.Term);
+               R (J) := Load (Clause_At (P, Pos).Term);
             end if;
+            Pos := Next (P, Pos);
          end loop;
          return R;
       end;
