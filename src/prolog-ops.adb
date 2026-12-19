@@ -1,58 +1,24 @@
-with Ada.Containers.Hashed_Maps;
+with Prolog.Errors;
 
 package body Prolog.Ops is
 
-   type Key is record
-      Name  : Atom_Id;
-      Class : Op_Class;
-   end record;
-
-   function Hash (K : Key) return Ada.Containers.Hash_Type is
-     (Ada.Containers.Hash_Type'Mod
-        (Natural (K.Name) * 3 + Op_Class'Pos (K.Class)));
-
-   package Op_Maps is new Ada.Containers.Hashed_Maps
-     (Key, Op_Def, Hash, "=");
-
-   Table : Op_Maps.Map;
+   Current : T.Op_Table := T.Empty;
 
    function Lookup (Name : Atom_Id; Class : Op_Class) return Op_Def is
-      Pos : constant Op_Maps.Cursor := Table.Find ((Name, Class));
-   begin
-      if Op_Maps.Has_Element (Pos) then
-         return Op_Maps.Element (Pos);
-      end if;
-      return (Priority => 0, Kind => XFX);
-   end Lookup;
+     (T.Lookup (Current, Name, Class));
 
    procedure Define (Name : Atom_Id; Priority : Natural; Kind : Op_Type) is
-      K : constant Key := (Name, Class_Of (Kind));
    begin
-      if Priority = 0 then
-         if Table.Contains (K) then
-            Table.Delete (K);
-         end if;
-      else
-         Table.Include (K, (Priority, Kind));
+      if Priority > 0 and then not T.Has_Room (Current, Name, Kind) then
+         Prolog.Errors.Resource_Error ("operators");
       end if;
+      T.Define (Current, Name, Priority, Kind);
    end Define;
 
    function Is_Op (Name : Atom_Id) return Boolean is
-     (Table.Contains ((Name, Prefix)) or else Table.Contains ((Name, Infix))
-      or else Table.Contains ((Name, Postfix)));
+     (T.Is_Op (Current, Name));
 
-   function All_Ops return Op_List is
-      Result : Op_List (1 .. Natural (Table.Length));
-      I      : Natural := 0;
-   begin
-      for C in Table.Iterate loop
-         I := I + 1;
-         Result (I) :=
-           (Op_Maps.Key (C).Name, Op_Maps.Element (C).Priority,
-            Op_Maps.Element (C).Kind);
-      end loop;
-      return Result;
-   end All_Ops;
+   function All_Ops return Op_List is (T.All_Ops (Current));
 
    procedure D (Name : String; Priority : Natural; Kind : Op_Type) is
    begin

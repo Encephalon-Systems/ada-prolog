@@ -29,3 +29,6 @@ A is 1 >> 64, B is -1 >> 64, C is 8 >> -1, D is -1 << 63, catch(F is 1 << 63, E,
 A is 3^39, B is 2**3, C is gcd(-4, 6), D is -7 div 2, catch(F is 0^(-1), E, true).
 atom_codes(A, [104, 233, 0x1F600]), atom_length(A, N), atom_codes(A, Cs).
 writeq(['a\nb', 'don''t', '', '.', a+'B', [], '{}', '\x01\']), nl.
+op(700, xfx, ===>), op(0, xfx, ===>), findall(P-T, current_op(P, T, -), L), msort(L, M).
+X = [5.0e-324, 4.9e-324, 1.0e-6, 0.00001, 1.0e15, 1.0e16, -2.5, 0.1, 1.7976931348623157e308].
+catch(term_to_atom(T, 'a b'), error(E, _), true).

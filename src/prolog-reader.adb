@@ -2,6 +2,7 @@ with Ada.Containers.Vectors;
 with Prolog.Known;
 with Prolog.Lexical; use Prolog.Lexical;
 with Prolog.Ops;  use Prolog.Ops;
+use type Prolog.Ops.Op_Type;
 with Prolog.Text;
 
 package body Prolog.Reader is

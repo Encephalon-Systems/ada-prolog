@@ -4,6 +4,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Hash;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
+with Ada.Text_IO.Text_Streams;
 with Prolog.Arith;
 with Prolog.Atoms;          use Prolog.Atoms;
 with Prolog.Engine;         use Prolog.Engine;
@@ -730,8 +731,21 @@ package body Prolog.Builtins is
       T : constant Cell := Deref (Args (1));
    begin
       if T.T = Ref then
-         return Unify (T, Prolog.Reader.Parse_Text
-                         (Name (Need_Atom (Args (2)))));
+         declare
+            Text   : constant String := Name (Need_Atom (Args (2)));
+            Parsed : Cell;
+         begin
+            begin
+               Parsed := Prolog.Reader.Parse_Text (Text);
+            exception
+               when Syntax_Error =>
+                  Throw (Mk_Pair (Known.Error,
+                         Mk_Struct (Intern ("syntax_error"),
+                                    (1 => A (Prolog.Reader.Last_Error))),
+                         New_Var));
+            end;
+            return Unify (T, Parsed);
+         end;
       end if;
       return Unify (Args (2), Mk_Atom (Intern (Prolog.Writer.Image
                                          (T, (Quoted => True, others => <>)))));
@@ -941,13 +955,15 @@ package body Prolog.Builtins is
 
    To_Error : Boolean := False;
 
+   --  Prolog output is written as raw bytes. Text_IO.Put would count
+   --  columns, miss the line ends inside S, and add a line terminator of
+   --  its own at exit.
    procedure Put (S : String) is
+      use Ada.Text_IO;
    begin
-      if To_Error then
-         Ada.Text_IO.Put (Ada.Text_IO.Standard_Error, S);
-      else
-         Ada.Text_IO.Put (S);
-      end if;
+      String'Write
+        (Text_Streams.Stream (if To_Error then Standard_Error
+                              else Standard_Output), S);
    end Put;
 
    procedure Select_Stream (C : Cell) is

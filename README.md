@@ -24,14 +24,21 @@ differ for known reasons:
 
 ## SPARK
 
-Three leaf units are written in SPARK and proved with gnatprove: no
-run-time errors, plus the functional contracts below. `tools/prove.sh`
-runs the proofs (410 checks, all proved).
+Six units are written in SPARK and proved with gnatprove: no run-time
+errors, plus the functional contracts below. `tools/prove.sh` runs the
+proofs (906 checks, all proved, about four minutes).
+
+The SPARK units hold the logic and the interpreter keeps the state:
+`Prolog.Atoms` holds one `Atom_Table` and `Prolog.Ops` one `Op_Table`,
+and both call the proved operations.
 
 | Unit | What is proved |
 |------|----------------|
 | `Prolog.Text` (UTF-8) | `Decode` only accepts well-formed sequences, and every multi-byte sequence it accepts is exactly `Encode` of the code point it returns. Code points stay at or below U+10FFFF. `Length` terminates and is at most the byte length. |
 | `Prolog.Int_Ops` (64-bit arithmetic for `is/2`) | Each operation reports overflow exactly when the true result does not fit in 64 bits, and otherwise returns the true result, stated in 128-bit arithmetic. `div` satisfies `A = B * (A div B) + A mod B`. Shifts are defined through `*` and `div` by 2**N. |
+| `Prolog.Atom_Tables` (the atom table) | `Name (Intern (S)) = S`. No other atom is named S, so atoms can be compared by number. Interning never changes an existing atom's name. When the table is full, nothing changes and Id = 0. It is a chained hash table whose hash function has a recursive ghost definition. |
+| `Prolog.Op_Tables` (the operator table) | After `op/3` the operator has exactly its new definition, or none for priority 0. Every other (name, class) pair looks up as before. Kinds always match their class. `current_op/3` lists exactly the defined operators. |
+| `Prolog.Float_Layout` (float output) | Scryer's decimal and exponent layout. The text always has a `.` between two digits, so it reads back as a float, never as an integer. |
 | `Prolog.Lexical` (character classes, quoting) | `Needs_Quotes` matches a declarative statement of the rule (solo, letter-digit, or symbol-char atom). `Quote` returns a quoted atom with no raw control characters. |
 
 Writing these found and fixed real bugs:
@@ -40,6 +47,12 @@ Writing these found and fixed real bugs:
 * `Decode` accepted overlong encodings.
 * `1 >> 64`, `1 << -1` and `8 >> -1` raised `int_overflow`.
 * `-9223372036854775808` could not be read.
+* Floats needing one significant digit were never written that way:
+  the smallest subnormal came out as `4.9e-324` instead of Scryer's
+  `5.0e-324`.
+
+Moving output off Text_IO's line bookkeeping also removed a stray blank
+line that `-g` runs printed at exit.
 
 ## Build
 
@@ -76,7 +89,8 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
 * `Prolog.Reader`: tokenizer and operator-precedence parser.
   `double_quotes` defaults to `chars`, as in Scryer.
 * `Prolog.Writer`: `write`, `writeq`, `write_canonical`, with Scryer's
-  spacing rules and its shortest round-trip float format.
+  spacing rules and its shortest round-trip float format. The digit
+  search uses Text_IO; the layout is `Prolog.Float_Layout`.
 * `Prolog.Database`: clauses stored off the heap, with the logical update
   view through generation numbers, and first-argument keys.
 * `Prolog.Engine`: a goal stack and a choicepoint stack, with cut by

@@ -73,3 +73,9 @@ no more.
 ['a\nb','don\'t','','.',a+'B',[],{},'\x1\']
 true ;
 no more.
+P = _828, T = _829, L = [500-yfx,200-fy], M = [200-fy,500-yfx] ;
+no more.
+X = [5.0e-324,5.0e-324,1.0e-6,0.00001,1000000000000000.0,1.0e16,-2.5,0.1,1.7976931348623157e308] ;
+no more.
+T = _886, E = syntax_error('1: operator expected') ;
+no more.

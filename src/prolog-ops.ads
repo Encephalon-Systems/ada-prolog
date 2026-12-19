@@ -1,40 +1,41 @@
 with Prolog.Atoms; use Prolog.Atoms;
+with Prolog.Op_Tables;
 
---  The operator table, as changed by op/3.
+--  The current operator table, as changed by op/3. The table itself and
+--  its proofs are in Prolog.Op_Tables; this package keeps the one in use.
 package Prolog.Ops is
 
-   type Op_Type is (XFX, XFY, YFX, FY, FX, XF, YF);
-   subtype Infix_Type is Op_Type range XFX .. YFX;
-   subtype Prefix_Type is Op_Type range FY .. FX;
-   subtype Postfix_Type is Op_Type range XF .. YF;
+   package T renames Prolog.Op_Tables;
 
-   type Op_Class is (Prefix, Infix, Postfix);
+   subtype Op_Type is T.Op_Type;
+   function XFX return Op_Type renames T.XFX;
+   function XFY return Op_Type renames T.XFY;
+   function YFX return Op_Type renames T.YFX;
+   function FY return Op_Type renames T.FY;
+   function FX return Op_Type renames T.FX;
+   function XF return Op_Type renames T.XF;
+   function YF return Op_Type renames T.YF;
 
-   type Op_Def is record
-      Priority : Natural := 0;     --  0: not an operator of this class
-      Kind     : Op_Type := XFX;
-   end record;
+   subtype Op_Class is T.Op_Class;
+   function Prefix return Op_Class renames T.Prefix;
+   function Infix return Op_Class renames T.Infix;
+   function Postfix return Op_Class renames T.Postfix;
+
+   subtype Op_Def is T.Op_Def;
+   subtype Op_Entry is T.Op_Entry;
+   subtype Op_List is T.Op_List;
+
+   function Class_Of (Kind : Op_Type) return Op_Class renames T.Class_Of;
 
    function Lookup (Name : Atom_Id; Class : Op_Class) return Op_Def;
 
-   procedure Define (Name : Atom_Id; Priority : Natural; Kind : Op_Type);
-   --  Priority 0 removes the definition.
-
-   function Class_Of (Kind : Op_Type) return Op_Class is
-     (case Kind is
-         when Infix_Type => Infix,
-         when Prefix_Type => Prefix,
-         when Postfix_Type => Postfix);
+   procedure Define (Name : Atom_Id; Priority : Natural; Kind : Op_Type)
+     with Pre => Priority <= 1200;
+   --  Priority 0 removes the definition. Raises resource_error when the
+   --  table is full.
 
    function Is_Op (Name : Atom_Id) return Boolean;
    --  An operator of any class.
-
-   type Op_Entry is record
-      Name     : Atom_Id;
-      Priority : Natural;
-      Kind     : Op_Type;
-   end record;
-   type Op_List is array (Positive range <>) of Op_Entry;
 
    function All_Ops return Op_List;
 

@@ -3,8 +3,10 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Prolog.Atoms;          use Prolog.Atoms;
 with Prolog.Known;
+with Prolog.Float_Layout;
 with Prolog.Lexical;        use Prolog.Lexical;
 with Prolog.Ops;            use Prolog.Ops;
+use type Prolog.Ops.Op_Type;
 
 package body Prolog.Writer is
 
@@ -27,9 +29,42 @@ package body Prolog.Writer is
       elsif F = 0.0 then
          return "0.0";
       end if;
+      --  One significant digit: Text_IO always prints at least one digit
+      --  after the point, so try the two one-digit neighbours of F here.
+      Ada.Long_Float_Text_IO.Put (Buffer, abs F, Aft => 1, Exp => 3);
+      declare
+         Text : constant String := Trim (Buffer);
+         E_At : constant Natural := Ada.Strings.Fixed.Index (Text, "E");
+         Lead : constant Natural :=
+           Character'Pos (Text (Text'First)) - Character'Pos ('0');
+         Exp  : constant Integer := Integer'Value (Text (E_At + 1 .. Text'Last));
+      begin
+         --  The nearer neighbour first: 4.94e-324 is 5.0e-324, not 4.0e-324.
+         for Step in 0 .. 1 loop
+            declare
+               Up    : constant Boolean :=
+                 Text (Text'First + 2) >= '5' xor Step = 1;
+               D     : constant Natural := (if Up then Lead + 1 else Lead);
+               Digit : constant Natural := (if D = 10 then 1 else D);
+               E     : constant Integer := (if D = 10 then Exp + 1 else Exp);
+               Cand  : constant String :=
+                 Character'Val (Character'Pos ('0') + Digit) & ".0E"
+                 & Trim (E'Image);
+            begin
+               if Digit > 0 and then Long_Float'Value (Cand) = abs F then
+                  return Prolog.Float_Layout.Layout
+                    (F < 0.0, (1 => Character'Val (Character'Pos ('0') + Digit)),
+                     E);
+               end if;
+            exception
+               when Constraint_Error => null;   --  out of range, e.g. 1.0E309
+            end;
+         end loop;
+      end;
       --  Find the fewest significant digits that read back exactly.
-      for Sig in 1 .. 17 loop
+      for Sig in 2 .. 17 loop
          Ada.Long_Float_Text_IO.Put (Buffer, F, Aft => Sig - 1, Exp => 3);
+         --  (Aft => 1 gives two significant digits, and so on.)
          if Long_Float'Value (Trim (Buffer)) = F or else Sig = 17 then
             declare
                Text  : constant String := Trim (Buffer);
@@ -45,37 +80,7 @@ package body Prolog.Writer is
                      Append (Digs, C);
                   end if;
                end loop;
-               --  Drop trailing zeros, keeping one digit.
-               while Length (Digs) > 1
-                 and then Element (Digs, Length (Digs)) = '0'
-               loop
-                  Delete (Digs, Length (Digs), Length (Digs));
-               end loop;
-               declare
-                  D    : constant String := To_String (Digs);
-                  Sign : constant String := (if Neg then "-" else "");
-               begin
-                  if Exp >= -5 and then Exp < 16 then
-                     if Exp >= 0 then
-                        declare
-                           Int_Part : constant String :=
-                             (if D'Length >= Exp + 1 then D (1 .. Exp + 1)
-                              else D & (1 .. Exp + 1 - D'Length => '0'));
-                           Frac : constant String :=
-                             (if D'Length > Exp + 1
-                              then D (Exp + 2 .. D'Last) else "0");
-                        begin
-                           return Sign & Int_Part & "." & Frac;
-                        end;
-                     else
-                        return Sign & "0." & (1 .. -Exp - 1 => '0') & D;
-                     end if;
-                  else
-                     return Sign & D (1 .. 1) & "."
-                       & (if D'Length > 1 then D (2 .. D'Last) else "0")
-                       & "e" & Trim (Exp'Image);
-                  end if;
-               end;
+               return Prolog.Float_Layout.Layout (Neg, To_String (Digs), Exp);
             end;
          end if;
       end loop;
