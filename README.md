@@ -165,7 +165,7 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
   spacing rules and its shortest round-trip float format. The digit
   search uses Text_IO; the layout is `Prolog.Float_Layout`.
 * `Prolog.Database`: clauses stored off the heap, with the logical update
-  view through generation numbers, and first-argument keys. Each clause
+  view through generation numbers, and a hashed first-argument index. Each clause
   keeps its position for life (asserta'd clauses count down from -1),
   so choicepoints stay valid while clauses are added. Consulted
   predicates are static: assert, retract and abolish raise
@@ -190,8 +190,9 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
   `evaluation_error(int_overflow)` where Scryer would return a bignum.
   No rationals. As in Scryer, `**` always returns a float and `^` stays
   integer.
-* First-argument indexing is a linear scan with a key check, in compiled
-  programs too.
+* First-argument indexing hashes atoms, integers and functors; a call
+  with a variable or a float there, and clauses added by asserta/1,
+  are still scanned linearly.
 * Compiled bodies still go through the engine's goal stack. There is no
   last-call optimisation, and arithmetic is not compiled inline.
 * Modules are not separate namespaces. `library(_)` imports are accepted

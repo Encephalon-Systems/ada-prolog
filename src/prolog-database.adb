@@ -1,4 +1,3 @@
-with Ada.Containers.Hashed_Maps;
 with Prolog.Known;
 
 package body Prolog.Database is
@@ -93,17 +92,88 @@ package body Prolog.Database is
    function Is_Empty (P : Pred_Access) return Boolean is
      (P.Front.Is_Empty and then P.Back.Is_Empty);
 
+   function Index_Of (Key : Cell; K : out Index_Key) return Boolean is
+   begin
+      case Key.T is
+         when Atm => K := (K_Atom, Long_Long_Integer (Key.Atom), 0);
+         when Int => K := (K_Int, Key.Ival, 0);
+         when Fun => K := (K_Fun, Long_Long_Integer (Key.Name), Key.Arity);
+         when others => return False;
+      end case;
+      return True;
+   end Index_Of;
+
+   --  The first element of V at or after From, or 0.
+   function At_Or_After (V : Pos_Vectors.Vector; From : Positive)
+     return Natural
+   is
+      Lo : Positive := 1;
+      Hi : Natural := Natural (V.Length);
+   begin
+      if Hi = 0 or else V (Hi) < From then
+         return 0;
+      end if;
+      while Lo < Hi loop
+         declare
+            Mid : constant Positive := (Lo + Hi) / 2;
+         begin
+            if V (Mid) < From then
+               Lo := Mid + 1;
+            else
+               Hi := Mid;
+            end if;
+         end;
+      end loop;
+      return V (Lo);
+   end At_Or_After;
+
    function Next_Match (P : Pred_Access; From : Clause_Pos; Key : Cell;
                         Gen : Natural) return Clause_Pos is
-      I : Clause_Pos := From;
+      I  : Clause_Pos := From;
+      IK : Index_Key;
    begin
-      while I /= 0 loop
+      if not Index_Of (Key, IK) then
+         while I /= 0 loop
+            if Matches (Clause_At (P, I), Key, Gen) then
+               return I;
+            end if;
+            I := Next (P, I);
+         end loop;
+         return 0;
+      end if;
+      --  asserta'd clauses are not indexed.
+      while I < 0 loop
          if Matches (Clause_At (P, I), Key, Gen) then
             return I;
          end if;
          I := Next (P, I);
       end loop;
-      return 0;
+      if I = 0 then
+         return 0;
+      end if;
+      declare
+         Pos  : constant Key_Maps.Cursor := P.Keyed.Find (IK);
+         Have : constant Boolean := Key_Maps.Has_Element (Pos);
+      begin
+         loop
+            declare
+               A : constant Natural :=
+                 (if Have then At_Or_After (P.Keyed.Constant_Reference (Pos), I)
+                  else 0);
+               B : constant Natural := At_Or_After (P.Unkeyed, I);
+               J : constant Natural :=
+                 (if A = 0 then B elsif B = 0 then A
+                  else Natural'Min (A, B));
+            begin
+               if J = 0 then
+                  return 0;
+               elsif Matches (P.Back (J), Key, Gen) then
+                  return J;
+               end if;
+               I := J + 1;   --  dead at Gen: look further
+            end;
+         end loop;
+      end;
    end Next_Match;
 
    procedure Add_Clause (P : Pred_Access; Head, Body_T : Cell;
@@ -126,6 +196,25 @@ package body Prolog.Database is
       P.Defined := True;
       if At_End then
          P.Back.Append (C);
+         declare
+            N  : constant Positive := Positive (P.Back.Length);
+            IK : Index_Key;
+         begin
+            if Index_Of (Key, IK) then
+               declare
+                  Pos      : Key_Maps.Cursor := P.Keyed.Find (IK);
+                  Inserted : Boolean;
+               begin
+                  if not Key_Maps.Has_Element (Pos) then
+                     P.Keyed.Insert (IK, Pos_Vectors.Empty_Vector, Pos,
+                                     Inserted);
+                  end if;
+                  P.Keyed.Reference (Pos).Append (N);
+               end;
+            else
+               P.Unkeyed.Append (N);
+            end if;
+         end;
       else
          P.Front.Append (C);
       end if;

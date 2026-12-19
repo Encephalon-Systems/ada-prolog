@@ -1,3 +1,5 @@
+with Ada.Containers;
+with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
 with Prolog.Atoms; use Prolog.Atoms;
 with Prolog.Terms; use Prolog.Terms;
@@ -27,6 +29,24 @@ package Prolog.Database is
    package Clause_Vectors is new Ada.Containers.Vectors
      (Positive, Clause_Access);
 
+   --  First-argument index over Back. A clause keeps its position for life
+   --  and Back only grows, so each list stays in ascending order.
+   type Key_Kind is (K_Atom, K_Int, K_Fun);
+   type Index_Key is record
+      Kind  : Key_Kind;
+      Value : Long_Long_Integer;   --  atom id, integer, or functor name
+      Arity : Natural := 0;
+   end record;
+   --  Modular arithmetic: any 64-bit integer is a key.
+   use type Ada.Containers.Hash_Type;
+   function Key_Hash (K : Index_Key) return Ada.Containers.Hash_Type is
+     (Ada.Containers.Hash_Type'Mod (K.Value) * 31
+      + Ada.Containers.Hash_Type'Mod (K.Arity) * 7
+      + Ada.Containers.Hash_Type'Mod (Key_Kind'Pos (K.Kind)));
+   package Pos_Vectors is new Ada.Containers.Vectors (Positive, Positive);
+   package Key_Maps is new Ada.Containers.Hashed_Maps
+     (Index_Key, Pos_Vectors.Vector, Key_Hash, "=", Pos_Vectors."=");
+
    type Pred_Rec is record
       Name      : Atom_Id;
       Arity     : Natural;
@@ -39,6 +59,12 @@ package Prolog.Database is
       Load_Mark : Natural := 0;       --  consult run that last touched it
       Discontiguous : Boolean := False;
       Warned    : Boolean := False;   --  discontiguity already reported
+      Keyed     : Key_Maps.Map;
+      --  Back positions of clauses whose first argument is an atom, an
+      --  integer or a compound, by that key.
+      Unkeyed   : Pos_Vectors.Vector;
+      --  Back positions of the rest (a variable or a float there): they
+      --  are candidates for every call.
       Defined   : Boolean := False;
       --  Has had a clause since it was created or last abolished. Its
       --  clauses may all be retracted; it still exists.
