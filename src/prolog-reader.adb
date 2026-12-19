@@ -1,5 +1,6 @@
 with Ada.Containers.Vectors;
 with Prolog.Known;
+with Prolog.Lexical; use Prolog.Lexical;
 with Prolog.Ops;  use Prolog.Ops;
 with Prolog.Text;
 
@@ -30,6 +31,9 @@ package body Prolog.Reader is
       Kind   : Token_Kind := T_EOF;
       Text   : Unbounded_String;
       Ival   : Long_Long_Integer := 0;
+      Min_Magnitude : Boolean := False;
+      --  The literal was 9223372036854775808: only its negation fits, so
+      --  Ival holds Long_Long_Integer'First.
       Fval   : Long_Float := 0.0;
       Layout : Boolean := False;   --  layout text came before this token
       Quoted : Boolean := False;
@@ -45,17 +49,6 @@ package body Prolog.Reader is
          & S.Line'Image (2 .. S.Line'Image'Last) & ": " & Msg);
       raise Bad;
    end Fail;
-
-   function Is_Symbol (C : Character) return Boolean is
-     (C in '+' | '-' | '*' | '/' | '\' | '^' | '<' | '>' | '=' | '~' | ':'
-         | '.' | '?' | '@' | '#' | '&' | '$');
-
-   function Is_Alnum (C : Character) return Boolean is
-     (C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'
-      or else Character'Pos (C) >= 128);
-
-   function Is_Layout (C : Character) return Boolean is
-     (C = ' ' or else Character'Pos (C) in 9 .. 13);
 
    function Peek_Char (S : Source; Ahead : Natural := 0) return Character is
      (if S.Pos + Ahead <= Length (S.Text)
@@ -206,20 +199,19 @@ package body Prolog.Reader is
    end Quoted_Text;
 
    procedure Number_Token (S : in out Source; T : in out Token) is
-      V : Long_Long_Integer := 0;
+      V : Long_Long_Long_Integer := 0;   --  wide enough for 2**63
+      Limit : constant := 2 ** 63;
 
       procedure Digits_In (Base : Natural) is
          Any : Boolean := False;
       begin
          loop
             if Digit_Value (Peek_Char (S)) < Base then
-               begin
-                  V := V * Long_Long_Integer (Base)
-                    + Long_Long_Integer (Digit_Value (Peek_Char (S)));
-               exception
-                  when Constraint_Error =>
-                     Fail (S, "integer too large (no bignums yet)");
-               end;
+               V := V * Long_Long_Long_Integer (Base)
+                 + Long_Long_Long_Integer (Digit_Value (Peek_Char (S)));
+               if V > Limit then
+                  Fail (S, "integer too large (no bignums yet)");
+               end if;
                Any := True;
                Advance (S);
             elsif Peek_Char (S) = '_' and then Any
@@ -234,8 +226,16 @@ package body Prolog.Reader is
             Fail (S, "digits expected");
          end if;
       end Digits_In;
+
+      procedure Set_Int is
+      begin
+         T.Min_Magnitude := V = Limit;
+         T.Ival := (if V = Limit then Long_Long_Integer'First
+                    else Long_Long_Integer (V));
+      end Set_Int;
    begin
       T.Kind := T_Int;
+      T.Min_Magnitude := False;
       if Peek_Char (S) = '0' and then Peek_Char (S, 1) = ''' then
          --  0'c: a character code.
          Advance (S, 2);
@@ -262,7 +262,7 @@ package body Prolog.Reader is
          begin
             Advance (S, 2);
             Digits_In (Base);
-            T.Ival := V;
+            Set_Int;
             return;
          end;
       end if;
@@ -301,7 +301,7 @@ package body Prolog.Reader is
                   Fail (S, "bad float");
             end;
          else
-            T.Ival := V;
+            Set_Int;
          end if;
       end;
    end Number_Token;
@@ -537,6 +537,9 @@ package body Prolog.Reader is
       Prec := 0;
       case T.Kind is
          when T_Int =>
+            if T.Min_Magnitude then
+               Fail (P.Src, "integer too large (no bignums yet)");
+            end if;
             Shift (P);
             Result := Mk_Int (T.Ival);
          when T_Float =>
@@ -626,7 +629,9 @@ package body Prolog.Reader is
                  and then not P.Tok.Layout
                then
                   if P.Tok.Kind = T_Int then
-                     Result := Mk_Int (-P.Tok.Ival);
+                     Result := Mk_Int
+                       (if P.Tok.Min_Magnitude then P.Tok.Ival
+                        else -P.Tok.Ival);
                   else
                      Result := Mk_Float (-P.Tok.Fval);
                   end if;

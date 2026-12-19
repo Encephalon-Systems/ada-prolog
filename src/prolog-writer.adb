@@ -3,17 +3,10 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Prolog.Atoms;          use Prolog.Atoms;
 with Prolog.Known;
+with Prolog.Lexical;        use Prolog.Lexical;
 with Prolog.Ops;            use Prolog.Ops;
 
 package body Prolog.Writer is
-
-   function Is_Symbol (C : Character) return Boolean is
-     (C in '+' | '-' | '*' | '/' | '\' | '^' | '<' | '>' | '=' | '~' | ':'
-         | '.' | '?' | '@' | '#' | '&' | '$');
-
-   function Is_Alnum (C : Character) return Boolean is
-     (C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'
-      or else Character'Pos (C) >= 128);
 
    function Trim (S : String) return String is
      (Ada.Strings.Fixed.Trim (S, Ada.Strings.Both));
@@ -93,85 +86,13 @@ package body Prolog.Writer is
    --  Atoms
    ---------------------------------------------------------------------
 
-   function Needs_Quotes (S : String) return Boolean is
-   begin
-      if S = "[]" or else S = "{}" or else S = "!" or else S = ";" then
-         return False;
-      elsif S'Length = 0 then
-         return True;
-      elsif S (S'First) in 'a' .. 'z'
-        or else Character'Pos (S (S'First)) >= 128
-      then
-         for C of S loop
-            if not Is_Alnum (C) then
-               return True;
-            end if;
-         end loop;
-         return False;
-      elsif Is_Symbol (S (S'First)) then
-         if S = "." then
-            return True;
-         end if;
-         for C of S loop
-            if not Is_Symbol (C) then
-               return True;
-            end if;
-         end loop;
-         return False;
-      else
-         return True;
-      end if;
-   end Needs_Quotes;
-
    function Atom_Image (Name : String; Quoted : Boolean) return String is
-   begin
-      if not Quoted or else not Needs_Quotes (Name) then
-         return Name;
-      end if;
-      declare
-         R : Unbounded_String := To_Unbounded_String ("'");
-      begin
-         for C of Name loop
-            case C is
-               when ''' => Append (R, "\'");
-               when '\' => Append (R, "\\");
-               when ASCII.LF => Append (R, "\n");
-               when ASCII.HT => Append (R, "\t");
-               when ASCII.CR => Append (R, "\r");
-               when ASCII.NUL .. ASCII.BS | ASCII.VT | ASCII.FF
-                  | ASCII.SO .. ASCII.US | ASCII.DEL =>
-                  declare
-                     Hex : constant String := "0123456789abcdef";
-                     V   : constant Natural := Character'Pos (C);
-                  begin
-                     Append (R, "\x");
-                     if V >= 16 then
-                        Append (R, Hex (V / 16 + 1));
-                     end if;
-                     Append (R, Hex (V mod 16 + 1));
-                     Append (R, "\");
-                  end;
-               when others => Append (R, C);
-            end case;
-         end loop;
-         Append (R, "'");
-         return To_String (R);
-      end;
-   end Atom_Image;
+     (if Quoted and then Needs_Quotes (Name) then Quote (Name) else Name);
 
    ---------------------------------------------------------------------
    --  Terms
    ---------------------------------------------------------------------
 
-   function Var_Name (N : Long_Long_Integer) return String is
-      Letter : constant Character :=
-        Character'Val (Character'Pos ('A') + Integer (N mod 26));
-   begin
-      if N < 26 then
-         return (1 => Letter);
-      end if;
-      return Letter & Trim (Long_Long_Integer'Image (N / 26));
-   end Var_Name;
 
    function Image_At (T : Cell; Max : Natural; Opt : Options) return String;
 

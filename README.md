@@ -22,6 +22,25 @@ differ for known reasons:
   Inferences are counted differently (Scryer runs meta-called control
   constructs through library code; adaprolog counts only real calls).
 
+## SPARK
+
+Three leaf units are written in SPARK and proved with gnatprove: no
+run-time errors, plus the functional contracts below. `tools/prove.sh`
+runs the proofs (410 checks, all proved).
+
+| Unit | What is proved |
+|------|----------------|
+| `Prolog.Text` (UTF-8) | `Decode` only accepts well-formed sequences, and every multi-byte sequence it accepts is exactly `Encode` of the code point it returns. Code points stay at or below U+10FFFF. `Length` terminates and is at most the byte length. |
+| `Prolog.Int_Ops` (64-bit arithmetic for `is/2`) | Each operation reports overflow exactly when the true result does not fit in 64 bits, and otherwise returns the true result, stated in 128-bit arithmetic. `div` satisfies `A = B * (A div B) + A mod B`. Shifts are defined through `*` and `div` by 2**N. |
+| `Prolog.Lexical` (character classes, quoting) | `Needs_Quotes` matches a declarative statement of the rule (solo, letter-digit, or symbol-char atom). `Quote` returns a quoted atom with no raw control characters. |
+
+Writing these found and fixed real bugs:
+* `Decode` accepted lead bytes F5 to F7, which give codes above U+10FFFF
+  that `Encode` could not encode again.
+* `Decode` accepted overlong encodings.
+* `1 >> 64`, `1 << -1` and `8 >> -1` raised `int_overflow`.
+* `-9223372036854775808` could not be read.
+
 ## Build
 
 Needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
@@ -29,6 +48,7 @@ Needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
     gprbuild -P ada_prolog.gpr -j0               # optimised
     gprbuild -P ada_prolog.gpr -j0 -XBUILD=debug # assertions on
     tests/run.sh                                 # toplevel regression test
+    tools/prove.sh                               # SPARK proofs (needs gnatprove)
 
 After editing `src/prelude.pl`, run `tools/embed-prelude.sh` to regenerate
 `src/prolog-prelude.ads`.
@@ -74,7 +94,9 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
 * No garbage collection: the heap only shrinks on backtracking. The heap
   holds up to 64M cells.
 * Integers are 64-bit; overflow raises
-  `evaluation_error(int_overflow)`. No bignums or rationals.
+  `evaluation_error(int_overflow)` where Scryer would return a bignum.
+  No rationals. As in Scryer, `**` always returns a float and `^` stays
+  integer.
 * First-argument indexing is a linear scan with a key check.
 * Modules are not separate namespaces. `library(_)` imports are accepted
   and ignored, because the lists library is built in.

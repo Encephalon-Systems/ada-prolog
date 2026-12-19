@@ -62,3 +62,14 @@ true ;
 no more.
 C = 0, C1 = 1, V = 1 ;
 no more.
+X = -9223372036854775808, Y = 0, Z = _639, E = error(evaluation_error(int_overflow),(is)/2) ;
+no more.
+A = 0, B = -1, C = 16, D = -9223372036854775808, F = _685, E = error(evaluation_error(int_overflow),(is)/2) ;
+no more.
+A = 4052555153018976267, B = 8.0, C = 2, D = -4, F = _737, E = error(evaluation_error(undefined),(is)/2) ;
+no more.
+A = hé😀, N = 3, Cs = [104,233,128512] ;
+no more.
+['a\nb','don\'t','','.',a+'B',[],{},'\x1\']
+true ;
+no more.

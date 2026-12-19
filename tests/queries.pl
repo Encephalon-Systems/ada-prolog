@@ -24,3 +24,8 @@ T =.. [point, 1, 2], functor(T, N, A), arg(2, T, V).
 atomic_list_concat([a, b, c], '-', A), atomic_list_concat(Parts, '-', 'x-y-z').
 phrase(([a], [b]), [a, b]).
 assertz(cnt(0)), retract(cnt(C)), C1 is C + 1, assertz(cnt(C1)), cnt(V).
+X is -9223372036854775807 - 1, Y is X mod -1, catch(Z is X // -1, E, true).
+A is 1 >> 64, B is -1 >> 64, C is 8 >> -1, D is -1 << 63, catch(F is 1 << 63, E, true).
+A is 3^39, B is 2**3, C is gcd(-4, 6), D is -7 div 2, catch(F is 0^(-1), E, true).
+atom_codes(A, [104, 233, 0x1F600]), atom_length(A, N), atom_codes(A, Cs).
+writeq(['a\nb', 'don''t', '', '.', a+'B', [], '{}', '\x01\']), nl.

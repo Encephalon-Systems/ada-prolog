@@ -6,6 +6,7 @@ with Interfaces;
 with Prolog.Atoms;  use Prolog.Atoms;
 with Prolog.Errors; use Prolog.Errors;
 with Prolog.Known;
+with Prolog.Int_Ops;
 
 package body Prolog.Arith is
 
@@ -37,14 +38,13 @@ package body Prolog.Arith is
       return C.Ival;
    end Need_Int;
 
-   function Floor_Div (A, B : LLI) return LLI is
-      Q : constant LLI := A / B;
+   function Int_Result (R : Int_Ops.Checked) return Cell is
    begin
-      if (A mod B /= 0) and then ((A < 0) /= (B < 0)) then
-         return Q - 1;
+      if not R.OK then
+         Evaluation_Error ("int_overflow");
       end if;
-      return Q;
-   end Floor_Div;
+      return Mk_Int (R.Value);
+   end Int_Result;
 
    function To_Integer (F : Long_Float) return Cell is
    begin
@@ -54,31 +54,15 @@ package body Prolog.Arith is
       return Mk_Int (LLI (F));
    end To_Integer;
 
-   function Int_Power (Base, Exp : LLI) return LLI is
-      Result : LLI := 1;
-      B      : LLI := Base;
-      E      : LLI := Exp;
-   begin
-      while E > 0 loop
-         if E mod 2 = 1 then
-            Result := Result * B;
-         end if;
-         E := E / 2;
-         if E > 0 then
-            B := B * B;
-         end if;
-      end loop;
-      return Result;
-   end Int_Power;
-
    function Eval_1 (Name : String; X : Cell) return Cell is
    begin
       if Name = "-" then
-         return (if X.T = Int then Mk_Int (-X.Ival) else Mk_Float (-X.Fval));
+         return (if X.T = Int then Int_Result (Int_Ops.Neg (X.Ival))
+                 else Mk_Float (-X.Fval));
       elsif Name = "+" then
          return X;
       elsif Name = "abs" then
-         return (if X.T = Int then Mk_Int (abs X.Ival)
+         return (if X.T = Int then Int_Result (Int_Ops.Abs_Of (X.Ival))
                  else Mk_Float (abs X.Fval));
       elsif Name = "sign" then
          if X.T = Int then
@@ -151,13 +135,13 @@ package body Prolog.Arith is
       Both_Int : constant Boolean := X.T = Int and then Y.T = Int;
    begin
       if Name = "+" then
-         return (if Both_Int then Mk_Int (X.Ival + Y.Ival)
+         return (if Both_Int then Int_Result (Int_Ops.Add (X.Ival, Y.Ival))
                  else Check (To_Float (X) + To_Float (Y)));
       elsif Name = "-" then
-         return (if Both_Int then Mk_Int (X.Ival - Y.Ival)
+         return (if Both_Int then Int_Result (Int_Ops.Sub (X.Ival, Y.Ival))
                  else Check (To_Float (X) - To_Float (Y)));
       elsif Name = "*" then
-         return (if Both_Int then Mk_Int (X.Ival * Y.Ival)
+         return (if Both_Int then Int_Result (Int_Ops.Mul (X.Ival, Y.Ival))
                  else Check (To_Float (X) * To_Float (Y)));
       elsif Name = "/" then
          if To_Float (Y) = 0.0 then
@@ -172,26 +156,18 @@ package body Prolog.Arith is
             if B = 0 then
                Evaluation_Error ("zero_divisor");
             end if;
-            return Mk_Int
-              (if Name = "//" then A / B
-               elsif Name = "rem" then A rem B
-               elsif Name = "mod" then A mod B
-               else Floor_Div (A, B));
+            return
+              (if Name = "//" then Int_Result (Int_Ops.Trunc_Div (A, B))
+               elsif Name = "rem" then Mk_Int (Int_Ops.Rem_Of (A, B))
+               elsif Name = "mod" then Mk_Int (Int_Ops.Mod_Of (A, B))
+               else Int_Result (Int_Ops.Floor_Div (A, B)));
          end;
       elsif Name = "min" then
          return (if Compare_Values (X, Y) <= 0 then X else Y);
       elsif Name = "max" then
          return (if Compare_Values (X, Y) >= 0 then X else Y);
       elsif Name = "**" then
-         if Both_Int then
-            if Y.Ival < 0 then
-               if X.Ival in 1 | -1 then
-                  return Mk_Int (if Y.Ival mod 2 = 0 then 1 else X.Ival);
-               end if;
-               Type_Error ("float", X);
-            end if;
-            return Mk_Int (Int_Power (X.Ival, Y.Ival));
-         end if;
+         --  Always a float, as in Scryer: 2 ** 3 =:= 8.0, 2 ** -1 =:= 0.5.
          return Check (To_Float (X) ** To_Float (Y));
       elsif Name = "^" then
          if Both_Int then
@@ -199,11 +175,11 @@ package body Prolog.Arith is
                if X.Ival in 1 | -1 then
                   return Mk_Int (if Y.Ival mod 2 = 0 then 1 else X.Ival);
                elsif X.Ival = 0 then
-                  Evaluation_Error ("zero_divisor");
+                  Evaluation_Error ("undefined");
                end if;
                Type_Error ("float", X);
             end if;
-            return Mk_Int (Int_Power (X.Ival, Y.Ival));
+            return Int_Result (Int_Ops.Power (X.Ival, Y.Ival));
          end if;
          return Check (To_Float (X) ** To_Float (Y));
       elsif Name = "atan2" or else Name = "atan" then
@@ -211,9 +187,9 @@ package body Prolog.Arith is
       elsif Name = "log" then
          return Check (Log (To_Float (Y)) / Log (To_Float (X)));
       elsif Name = ">>" then
-         return Mk_Int (Floor_Div (Need_Int (X), 2 ** Natural (Need_Int (Y))));
+         return Int_Result (Int_Ops.Shift_Right (Need_Int (X), Need_Int (Y)));
       elsif Name = "<<" then
-         return Mk_Int (Need_Int (X) * 2 ** Natural (Need_Int (Y)));
+         return Int_Result (Int_Ops.Shift_Left (Need_Int (X), Need_Int (Y)));
       elsif Name in "/\" | "\/" | "xor" then
          declare
             type U is mod 2 ** 64;
@@ -227,18 +203,7 @@ package body Prolog.Arith is
                            else LLI (R));
          end;
       elsif Name = "gcd" then
-         declare
-            A : LLI := abs Need_Int (X);
-            B : LLI := abs Need_Int (Y);
-            T : LLI;
-         begin
-            while B /= 0 loop
-               T := A mod B;
-               A := B;
-               B := T;
-            end loop;
-            return Mk_Int (A);
-         end;
+         return Int_Result (Int_Ops.Gcd (Need_Int (X), Need_Int (Y)));
       elsif Name = "copysign" then
          return Mk_Float (Long_Float'Copy_Sign (To_Float (X), To_Float (Y)));
       end if;
