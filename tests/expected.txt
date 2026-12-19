@@ -1,0 +1,64 @@
+X = f(_4,[a,b],'it\'s',[1,2|_11]), Y = _4, T = _11 ;
+no more.
+X = 11.5, Y = 2.0, Z = 1.0e20, W = 0.00001 ;
+no more.
+N = 5, S = él ;
+no more.
+X = [], Y = [1,2] ;
+X = [1], Y = [2] ;
+X = [1,2], Y = [] ;
+no more.
+E = error(existence_error(procedure,foo/1),foo/1) ;
+no more.
+X = _97, E = error(instantiation_error,atom_length/2) ;
+no more.
+X = _107, E = error(type_error(evaluable,a/0),(is)/2) ;
+no more.
+X = _119, Y = _120, L = [b-1,a-2,c-3], M = [a-2,b-1,c-3], K = [a-2,b-1,c-3] ;
+no more.
+X = _167, Y = a, L = [1,3] ;
+X = _167, Y = b, L = [2] ;
+no more.
+X = _198, Y = _199, L = [1,3] ;
+no more.
+X = a, R = true ;
+X = b, R = true ;
+no more.
+L = [], N = 0, R = true ;
+L = [_258], N = 1, R = true ;
+L = [_258,_259], N = 2, R = true ;
+L = [_258,_259,_260], N = 3, R = true ;
+L = [_258,_259,_260,_261], N = 4, R = true ;
+L = _247, N = _248, R = inference_limit_exceeded ;
+no more.
+[(a:-b),- (1),- - (1),1- -1,(is)/2,'hello world',[],[],[x]]
+true ;
+no more.
+list has 3 items
+true ;
+no more.
+X = 2 ;
+X = 3 ;
+no more.
+A = abc, B = xy, N = 42 ;
+no more.
+X = [a,b,c] ;
+no more.
+X = 2, Y = yes ;
+no more.
+true ;
+no more.
+L = [3,3,2,1] ;
+no more.
+L = [a,_511] ;
+no more.
+X = _510, Y = _511, C = f(_520,_521,_520) ;
+no more.
+T = point(1,2), N = point, A = 2, V = 2 ;
+no more.
+A = 'a-b-c', Parts = [x,y,z] ;
+no more.
+true ;
+no more.
+C = 0, C1 = 1, V = 1 ;
+no more.

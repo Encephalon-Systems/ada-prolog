@@ -1,0 +1,26 @@
+X = f(Y, "ab", 'it''s', [1,2|T]).
+X is 7/2 + 2**3, Y is 4/2, Z is 1.0e20, W is 0.00001.
+atom_length('héllo', N), sub_atom('héllo', 1, 2, _, S).
+append(X, Y, [1,2]).
+catch(foo(1), E, true).
+catch(atom_length(X, _), E, true).
+catch(X is a + 1, E, true).
+findall(X-Y, member(X-Y, [b-1, a-2, c-3]), L), msort(L, M), keysort(L, K).
+bagof(X, member(X-Y, [1-a, 2-b, 3-a]), L).
+setof(X, Y^member(X-Y, [3-a, 1-b, 3-c]), L).
+call_with_inference_limit(member(X, [a,b]), 1000, R).
+call_with_inference_limit(length(L, N), 5, R).
+writeq([(a:-b), - (1), -(-(1)), 1 - -1, (is)/2, 'hello world', [], '[]', "x"]), nl.
+format("~a has ~d items~n", [list, 3]).
+between(1, 3, X), X > 1.
+atom_codes(A, "abc"), atom_chars(B, [x, y]), number_codes(N, "42").
+X = "abc", is_list(X).
+(member(X, [1,2,3]), X > 1 -> Y = yes ; Y = no).
+\+ member(z, [a,b]).
+sort(0, @>=, [1,3,2,3], L).
+length(L, 2), L = [a|_].
+copy_term(f(X, Y, X), C).
+T =.. [point, 1, 2], functor(T, N, A), arg(2, T, V).
+atomic_list_concat([a, b, c], '-', A), atomic_list_concat(Parts, '-', 'x-y-z').
+phrase(([a], [b]), [a, b]).
+assertz(cnt(0)), retract(cnt(C)), C1 is C + 1, assertz(cnt(C1)), cnt(V).

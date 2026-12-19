@@ -1,0 +1,82 @@
+# ada-prolog
+
+An ISO Prolog interpreter written in Ada 2022. Its first job is to load the
+knowledge packs of [Lexicon Grammaticae](https://github.com/d4140n-4h3-1/Lexicon-Grammaticae)
+and give the same answers as Scryer Prolog, which Lexi embeds today.
+
+## Status
+
+All 35 knowledge packs (101 files) load with no errors. For every predicate
+in every pack, `tools/compare-packs.sh` asks for all of its answers in both
+systems and compares them. 32 packs match Scryer exactly. The other three
+differ for known reasons:
+
+* `outdoor_gear` and `school_supplies` define `common_name/2`, `noun_kind/2`
+  and `everyday_use/2` in interleaved clauses with no `discontiguous/1`
+  declaration. Scryer keeps only the last block of each predicate, so it
+  sees 1 of 8 items in each pack. adaprolog keeps every clause and warns,
+  as ISO 7.4.3 suggests.
+* `zoology` has the same problem in about 40 predicates.
+* `zoology`'s `same_taxon_rank/3` with all arguments unbound reaches the
+  1,000,000-inference budget, but at different points in the two systems.
+  Inferences are counted differently (Scryer runs meta-called control
+  constructs through library code; adaprolog counts only real calls).
+
+## Build
+
+Needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
+
+    gprbuild -P ada_prolog.gpr -j0               # optimised
+    gprbuild -P ada_prolog.gpr -j0 -XBUILD=debug # assertions on
+    tests/run.sh                                 # toplevel regression test
+
+After editing `src/prelude.pl`, run `tools/embed-prelude.sh` to regenerate
+`src/prolog-prelude.ads`.
+
+## Use
+
+    bin/adaprolog [options] [file.pl ...]
+
+    -g GOAL       run GOAL after loading (repeatable); no toplevel
+    --packs DIR   load every pack under DIR (main.pl, else load.pl)
+    --no-init     do not run initialization/1 goals
+    -h            help
+
+Without `-g` it reads queries from standard input and prints every
+solution. Exit status is 1 if a file failed to load or a goal failed.
+
+    bin/adaprolog --no-init --packs ../lexicon-grammaticae/crates/lexicon_enkyklios/knowledge \
+      -g 'findall(X, carnivore(X), L), writeq(L), nl'
+
+## Design
+
+* `Prolog.Terms`: a heap of tagged cells (variable, atom, integer, float,
+  structure header, functor) with a trail, so any cell, including global
+  flags, can be undone on backtracking.
+* `Prolog.Reader`: tokenizer and operator-precedence parser.
+  `double_quotes` defaults to `chars`, as in Scryer.
+* `Prolog.Writer`: `write`, `writeq`, `write_canonical`, with Scryer's
+  spacing rules and its shortest round-trip float format.
+* `Prolog.Database`: clauses stored off the heap, with the logical update
+  view through generation numbers, and first-argument keys.
+* `Prolog.Engine`: a goal stack and a choicepoint stack, with cut by
+  choicepoint height. `catch/3`, `findall/3`, and
+  `call_with_inference_limit/3` work the way Enkyklios uses them. Also
+  consult, `use_module/1` on files (modules share one namespace), DCG,
+  and `initialization/1`.
+* `Prolog.Builtins`: the ISO built-ins and the common extras
+  (`between/3`, `succ/2`, `msort/2`, `format/2`, `nb_setval/2`, ...).
+* `src/prelude.pl`: lists library, `bagof/setof`, `aggregate_all/3`, DCG
+  translation, `phrase/2,3`.
+
+## Limitations
+
+* No garbage collection: the heap only shrinks on backtracking. The heap
+  holds up to 64M cells.
+* Integers are 64-bit; overflow raises
+  `evaluation_error(int_overflow)`. No bignums or rationals.
+* First-argument indexing is a linear scan with a key check.
+* Modules are not separate namespaces. `library(_)` imports are accepted
+  and ignored, because the lists library is built in.
+* `read/1` reads standard input only; streams other than
+  `user_input`/`user_output` are not implemented.
