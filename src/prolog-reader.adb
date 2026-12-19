@@ -118,10 +118,16 @@ package body Prolog.Reader is
          Advance (S, 2);
          return Character'Pos (Q);
       elsif C /= '\' then
+         --  Decode reads at most 4 bytes, so give it only those: copying
+         --  the whole source here made every quoted item cost the length
+         --  of the file (a 390,000-line file took over five minutes).
          declare
             P    : Positive := S.Pos;
             Code : Natural;
-            Str  : constant String := To_String (S.Text);
+            Last : constant Natural :=
+              Natural'Min (S.Pos + 3, Length (S.Text));
+            Str  : constant String (S.Pos .. Last) :=
+              Slice (S.Text, S.Pos, Last);
          begin
             Prolog.Text.Decode (Str, P, Code);
             Advance (S, P - S.Pos);
