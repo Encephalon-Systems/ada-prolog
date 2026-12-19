@@ -9,11 +9,18 @@ with Prolog.Terms; use Prolog.Terms;
 --  however the predicate changes while it runs.
 package Prolog.Database is
 
+   type Clause_Code is access function
+     (Goal : Cell; Index : Positive; Body_T : out Cell) return Boolean;
+   --  Compiled code for clause Index of a predicate: unify the head with
+   --  Goal and, on success, build the body (true for a fact).
+
    type Clause_Rec is record
       Term : Stored;           --  always Head :- Body
       Key  : Cell;             --  first-argument key; Ref matches anything
       Born : Natural := 0;
       Died : Natural := Natural'Last;
+      Code : Clause_Code := null;   --  null: interpret Term
+      Code_Index : Natural := 0;
    end record;
    type Clause_Access is access Clause_Rec;
 
@@ -54,7 +61,9 @@ package Prolog.Database is
    --  The first matching clause index at or after From, or 0.
 
    procedure Add_Clause (P : Pred_Access; Head, Body_T : Cell;
-                         At_End : Boolean := True);
+                         At_End : Boolean := True;
+                         Code : Clause_Code := null;
+                         Code_Index : Natural := 0);
 
    procedure Erase (C : Clause_Access);
    --  Retract: the clause dies at the current generation.

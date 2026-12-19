@@ -189,7 +189,33 @@ package body Prolog.Engine is
    --  Clause resolution
    ---------------------------------------------------------------------
 
+   function Try_Interpreted (Goal : Cell; C : Clause_Access; Cut_B : Natural)
+     return Boolean;
+
+   function Try_Compiled (Goal : Cell; C : Clause_Access; Cut_B : Natural)
+     return Boolean is
+      B : Cell;
+   begin
+      if not C.Code (Goal, C.Code_Index, B) then
+         return False;
+      end if;
+      B := Deref (B);
+      if not Is_Atom (B, Known.True_A) then
+         Cur := Push_Call (B, Cut_B, Cur);
+      end if;
+      return True;
+   end Try_Compiled;
+
    function Try_Clause (Goal : Cell; C : Clause_Access; Cut_B : Natural)
+     return Boolean is
+   begin
+      if C.Code /= null then
+         return Try_Compiled (Goal, C, Cut_B);
+      end if;
+      return Try_Interpreted (Goal, C, Cut_B);
+   end Try_Clause;
+
+   function Try_Interpreted (Goal : Cell; C : Clause_Access; Cut_B : Natural)
      return Boolean is
       Base : constant Prolog.Terms.Index := New_Vars (C.Term.Vars);
       T    : constant Cell := Load_With (C.Term, Base);
@@ -205,7 +231,7 @@ package body Prolog.Engine is
          end if;
       end;
       return True;
-   end Try_Clause;
+   end Try_Interpreted;
 
    function Is_Known (P : Pred_Access) return Boolean is
      (P /= null and then (P.Dynamic or else P.Multifile
@@ -1242,6 +1268,23 @@ package body Prolog.Engine is
          Warn (Where & ": " & Ball_Image);
    end Run_Directive;
 
+   function Solve_Once_Reset (Goal : Cell; Where : String) return Boolean is
+      S  : constant Saved_State := Save;
+      OK : Boolean;
+   begin
+      OK := Solve_Once (Goal);
+      if not OK then
+         Warn (Where & ": goal (directive) failed: " & Show (Goal));
+      end if;
+      Reset (S);
+      return OK;
+   exception
+      when Thrown =>
+         Reset (S);
+         Warn (Where & ": " & Ball_Image);
+         return False;
+   end Solve_Once_Reset;
+
    A_Init      : constant Atom_Id := Intern ("initialization");
    A_DCG       : constant Atom_Id := Intern ("-->");
    A_DCG_Trans : constant Atom_Id := Intern ("dcg_translate_rule");
@@ -1283,7 +1326,9 @@ package body Prolog.Engine is
                   begin
                      if Is_Struct (D, A_Init, 1) or else Is_Struct (D, A_Init, 2)
                      then
-                        if Run_Initialization then
+                        if Initialization_Hook /= null then
+                           Initialization_Hook (Arg (D, 1));
+                        elsif Run_Initialization then
                            Inits.Append (Store (Arg (D, 1)));
                         end if;
                      else

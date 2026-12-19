@@ -34,6 +34,15 @@ package Prolog.Engine is
    Run_Initialization : Boolean := True;
    --  Whether initialization/1 directives run after loading their file.
 
+   type Goal_Hook is access procedure (Goal : Cell);
+   Initialization_Hook : Goal_Hook := null;
+   --  When set, each initialization/1 goal is passed here as it is read
+   --  instead of being run (the compiler records them).
+
+   function Solve_Once_Reset (Goal : Cell; Where : String) return Boolean;
+   --  Run Goal once, report a failure or an uncaught exception as a
+   --  warning naming Where, and undo its bindings.
+
    Halt_Requested : exception;
    Exit_Code : Integer := 0;
 

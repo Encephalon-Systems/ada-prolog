@@ -81,7 +81,9 @@ package body Prolog.Database is
    end Next_Match;
 
    procedure Add_Clause (P : Pred_Access; Head, Body_T : Cell;
-                         At_End : Boolean := True) is
+                         At_End : Boolean := True;
+                         Code : Clause_Code := null;
+                         Code_Index : Natural := 0) is
       H   : constant Cell := Deref (Head);
       Key : constant Cell :=
         (if H.T = Str then Key_Of (Deref (Arg (H, 1)))
@@ -90,7 +92,9 @@ package body Prolog.Database is
         (Term => Store (Mk_Pair (Known.Neck, H, Body_T)),
          Key  => Key,
          Born => Gen + 1,
-         Died => Natural'Last);
+         Died => Natural'Last,
+         Code => Code,
+         Code_Index => Code_Index);
    begin
       Gen := Gen + 1;
       if At_End then

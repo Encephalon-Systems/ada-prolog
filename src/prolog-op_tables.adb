@@ -1,5 +1,9 @@
 package body Prolog.Op_Tables with SPARK_Mode is
 
+   --  The contracts are for the provers; checked at run time the frame
+   --  conditions would scan the whole table on every change.
+   pragma Assertion_Policy (Ignore);
+
    function Find (T : Op_Table; Name : Atom_Id; Class : Op_Class)
      return Natural is
    begin

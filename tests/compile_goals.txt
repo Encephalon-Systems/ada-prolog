@@ -1,0 +1,34 @@
+nrev([1,2,3,4,5],R), writeq(R), nl
+findall(X-Y,num(X,Y),L), writeq(L), nl
+odd(A,B,C,D,E,F,G), writeq([A,B,C,D,E,F,G]), nl
+str(S,T), writeq(S/T), nl
+p(f(a,g(b,a)),Z), writeq(Z), nl
+p(f(A,B),C), writeq(A/B/C), nl
+same(f(Q),W), writeq(Q-W), nl
+pair(P, a-b), writeq(P), nl
+deep(X, 7), deep(X, Y), writeq(Y), nl
+long(L, []), length(L, N), writeq(N), nl
+long([a,b|R], [z]), length(R, N), writeq(N), nl
+\+ long([b|_], _), write(no), nl
+first(L, 1), writeq(L), nl
+max(3, 7, M), max(9, 2, N), writeq(M/N), nl
+forall(member(X, [-5, 0, 5]), (classify(X, C), writeq(C), nl))
+safe(atom_length(X, _), R), writeq(R), nl
+safe(true, R), writeq(R), nl
+neg(purple), \+ neg(red), write(yes), nl
+count(N), writeq(N), nl
+findall(N, counter(N), L), writeq(L), nl
+retract(counter(0)), assertz(counter(5)), findall(N, counter(N), L), writeq(L), nl
+catch(assertz(color(pink)), E, (print_message(error, E), writeq(E), nl))
+catch(hook(x), E, true), write(hook_ok), nl
+catch(undefined_thing(x), E, (writeq(E), nl))
+X = (a ===> b ^^ c), writeq(X), nl
+catch(atom_to_term('a =@= b', T, _), E, (writeq(e), nl))
+a ^^ b, write(op_clause), nl
+clause(app(A,B,C), Body), writeq((app(A,B,C) :- Body)), nl, fail ; true
+clause(color(C), true), writeq(C), nl, fail ; true
+current_prolog_flag(double_quotes, F), writeq(F), nl
+X = "hi", writeq(X), nl
+catch(retract(color(red)), E, true), findall(C, color(C), L), writeq(L), nl
+call_with_inference_limit(nrev([1,2,3,4,5,6,7,8,9,10], R), 1000, Res), writeq(R/Res), nl
+call_with_inference_limit(nrev([1,2,3,4,5,6,7,8,9,10], _), 50, Res), writeq(Res), nl

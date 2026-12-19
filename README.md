@@ -1,6 +1,8 @@
 # ada-prolog
 
-An ISO Prolog interpreter written in Ada 2022. Its first job is to load the
+An ISO Prolog interpreter and compiler written in Ada 2022. The compiler
+turns a Prolog program into Ada, which GNAT builds into a standalone native
+executable. Its first job is to load the
 knowledge packs of [Lexicon Grammaticae](https://github.com/d4140n-4h3-1/Lexicon-Grammaticae)
 and give the same answers as Scryer Prolog, which Lexi embeds today.
 
@@ -21,6 +23,68 @@ differ for known reasons:
   1,000,000-inference budget, but at different points in the two systems.
   Inferences are counted differently (Scryer runs meta-called control
   constructs through library code; adaprolog counts only real calls).
+
+## Compiler
+
+    bin/adaprolog --compile OUT_DIR [-o NAME] [--runtime SRC_DIR] [--no-build] file.pl ...
+
+This loads the program as usual. Directives run and `op/3` and flags take
+effect. It then writes the loaded program as an Ada package and runs
+gprbuild, which produces `OUT_DIR/NAME`. The executable has adaprolog's
+command line (`-g`, the toplevel, and loading more files), with the
+program already loaded. Its `initialization/1` goals run when it starts.
+
+    bin/adaprolog --compile /tmp/zoo -o zoology knowledge/zoology/main.pl
+    /tmp/zoo/zoology -g 'findall(X, carnivore(X), L), writeq(L), nl'
+
+What it generates (`OUT_DIR/compiled_program.adb`):
+
+* **Clause heads become native code**, WAM-style. Each head argument is
+  matched by `Get_Atom`, `Get_Int`, `Get_Float` or `Get_Struct`. A
+  structure is matched in read mode against an existing term, or built in
+  write mode when the goal has a variable there. Repeated variables unify
+  and single-use variables generate no code. Heads nested deeper than 24
+  levels (long lists) are built and unified instead.
+* **Facts whose arguments are all atomic become constant tables.**
+  425 of the packs' 501 predicates are tables.
+* **Bodies are built as terms** and run by the same engine as the
+  interpreter. Built-ins, cut, exceptions, inference counting and the
+  logical update view therefore behave the same.
+* The clause terms that `clause/2`, `listing/1` and `retract/1` need are
+  not stored separately. `Prolog.Runtime.Define` makes each one by running
+  the clause's code on a goal of fresh variables.
+* Dynamic predicates are registered as terms and stay interpreted, since
+  assert and retract change them. Operators the program defined or
+  removed, the `double_quotes` and `unknown` flags, and `initialization/1`
+  goals are recorded and replayed at startup.
+
+Checks:
+
+* `tests/run.sh` compiles `tests/compile.pl`. It covers quoting, extreme
+  integers and floats, deep and partial lists, cut, if-then-else,
+  catch/throw, dynamic and multifile predicates, op/3, and inference
+  limits. It requires each goal in `tests/compile_goals.txt` to print
+  exactly what the interpreter prints.
+* `tools/compare-compiled.sh KNOWLEDGE_DIR` compiles each of the 35 Lexi
+  packs to its own executable. It then compares every answer of every
+  predicate with the interpreter, including inference counts under
+  `call_with_inference_limit/3`. All 35 packs give identical answers
+  (65,451 answers in total).
+
+Speed, compiled against interpreted (same engine and built-ins, release builds, one run each after a warm-up):
+
+| Workload | Interpreted | Compiled |
+|----------|-------------|----------|
+| naive reverse of 30 items, 100,000 times | 21.9 s | 13.0 s |
+| every answer of every zoology predicate | 1.25 s | 0.92 s |
+| start up with all packs loaded | 38 ms | 16 ms |
+
+Building all 35 packs as one executable writes about 1 MB of Ada and
+takes 11 s with gprbuild. The executable is 3.5 MB.
+
+Not carried over from compile time: global variables (`nb_setval/2`),
+and files that a directive opened or wrote. Files named on the
+executable's command line are consulted as usual.
 
 ## SPARK
 
@@ -60,7 +124,7 @@ Needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
 
     gprbuild -P ada_prolog.gpr -j0               # optimised
     gprbuild -P ada_prolog.gpr -j0 -XBUILD=debug # assertions on
-    tests/run.sh                                 # toplevel regression test
+    tests/run.sh                                 # toplevel and compiler tests
     tools/prove.sh                               # SPARK proofs (needs gnatprove)
 
 After editing `src/prelude.pl`, run `tools/embed-prelude.sh` to regenerate
@@ -111,7 +175,10 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
   `evaluation_error(int_overflow)` where Scryer would return a bignum.
   No rationals. As in Scryer, `**` always returns a float and `^` stays
   integer.
-* First-argument indexing is a linear scan with a key check.
+* First-argument indexing is a linear scan with a key check, in compiled
+  programs too.
+* Compiled bodies still go through the engine's goal stack. There is no
+  last-call optimisation, and arithmetic is not compiled inline.
 * Modules are not separate namespaces. `library(_)` imports are accepted
   and ignored, because the lists library is built in.
 * `read/1` reads standard input only; streams other than

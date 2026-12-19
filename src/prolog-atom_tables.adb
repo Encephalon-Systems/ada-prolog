@@ -1,5 +1,8 @@
 package body Prolog.Atom_Tables with SPARK_Mode is
 
+   --  As in the spec: the ghost code and contracts are for the provers.
+   pragma Assertion_Policy (Ignore);
+
    function Hash (S : String) return Hash_Value is
       H : Unsigned_32 := 16#811C_9DC5#;
    begin

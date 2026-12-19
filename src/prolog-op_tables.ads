@@ -9,6 +9,10 @@ with Prolog.Atoms; use Prolog.Atoms;
 --  keys stay unique, so a removed operator is really gone.
 package Prolog.Op_Tables with SPARK_Mode is
 
+   --  The contracts are for the provers; checked at run time the frame
+   --  conditions would scan the whole table on every change.
+   pragma Assertion_Policy (Ignore);
+
    type Op_Type is (XFX, XFY, YFX, FY, FX, XF, YF);
    subtype Infix_Type is Op_Type range XFX .. YFX;
    subtype Prefix_Type is Op_Type range FY .. FX;
