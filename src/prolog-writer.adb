@@ -256,8 +256,12 @@ package body Prolog.Writer is
                         declare
                            Operand : constant String := Image_At (A, AM, Opt);
                         begin
+                           --  An operand in brackets needs the space too:
+                           --  "-(a,b)" would read back as -/2.
                            if Alpha_Name (FName)
                              or else Starts_Symbolic (Operand)
+                             or else (Operand'Length > 0
+                                      and then Operand (Operand'First) = '(')
                            then
                               S := To_Unbounded_String
                                 (FName & " " & Operand);

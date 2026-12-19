@@ -39,3 +39,5 @@ assertz(ab(1)), abolish(ab/1), catch(ab(_), E, true).
 assertz(rb(1)), \+ retract((rb(1) :- 4)), retract((rb(X) :- true)).
 assertz(ap(1)), assertz(ap(2)), findall(X, (ap(X), Y is X + 10, asserta(ap(Y))), L), findall(Z, ap(Z), M).
 findall(X, (retract(ap(X)), X < 10, Y is X + 20, asserta(ap(Y))), L), findall(X-B, (clause(ap(X), B), asserta(ap(0))), M).
+X = (\+ is(a, b, c)), Y = (\+ is(a, b)), Z = (- is(a, b)), W = (\+ =(a, b)), V = (\+ mod(a, b)).
+X = -((a, b)), Y = -((a is b)), Z = \+((a, b)), writeq(X-Y-Z), nl.

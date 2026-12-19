@@ -93,3 +93,8 @@ X = _1087, Y = _1090, L = [1,2], Z = _1112, M = [12,11,1,2] ;
 no more.
 X = _1129, Y = _1137, L = [1,2], B = _1162, M = [22-true,21-true] ;
 no more.
+X = \+is(a,b,c), Y = \+a is b, Z = - (a is b), W = \+a=b, V = \+a mod b ;
+no more.
+- (a,b)- - (a is b)-(\+ (a,b))
+X = - (a,b), Y = - (a is b), Z = \+ (a,b) ;
+no more.

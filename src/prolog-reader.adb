@@ -514,8 +514,26 @@ package body Prolog.Reader is
       end;
    end Parse_Args;
 
+   --  Does an open parenthesis follow the current token with no layout
+   --  between them? Reads ahead on a copy of the source, so nothing is
+   --  consumed.
+   function Functional_Next (P : Parser) return Boolean is
+      Ahead : Source := P.Src;
+   begin
+      declare
+         T : constant Token := Next_Token (Ahead);
+      begin
+         return T.Kind = T_Open and then not T.Layout;
+      end;
+   exception
+      when Bad => return False;
+   end Functional_Next;
+
    --  Is the current token a name that works as an infix or postfix
    --  operator here? Used to decide that a prefix operator is an atom.
+   --  A name followed directly by "(" is a compound term in functional
+   --  notation, not an operator (ISO 6.3.4.2): "\+ is(X, 1)" is
+   --  \+(is(X, 1)).
    function Infix_Next (P : Parser) return Boolean is
    begin
       case P.Tok.Kind is
@@ -524,8 +542,9 @@ package body Prolog.Reader is
             declare
                A : constant Atom_Id := Intern (To_String (P.Tok.Text));
             begin
-               return Lookup (A, Infix).Priority > 0
-                 or else Lookup (A, Postfix).Priority > 0;
+               return (Lookup (A, Infix).Priority > 0
+                       or else Lookup (A, Postfix).Priority > 0)
+                 and then not Functional_Next (P);
             end;
          when others => return False;
       end case;
