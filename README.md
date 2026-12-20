@@ -199,3 +199,7 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
   and ignored, because the lists library is built in.
 * `read/1` reads standard input only; streams other than
   `user_input`/`user_output` are not implemented.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
