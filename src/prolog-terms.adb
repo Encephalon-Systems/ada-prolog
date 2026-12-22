@@ -1,6 +1,7 @@
 with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Unchecked_Deallocation;
+with Prolog.Mark_Bits;
 
 package body Prolog.Terms is
 
@@ -606,15 +607,17 @@ package body Prolog.Terms is
    --  Garbage collection: mark and slide above a floor
    ---------------------------------------------------------------------
 
-   type Word is mod 2**64;
-   type Word_Array is array (Natural range <>) of Word;
-   type Word_Array_Access is access Word_Array;
+   --  The bitmap and its counts are proved in Prolog.Mark_Bits.
+   type Word_Array_Access is access Mark_Bits.Word_Array;
    procedure Free_Words is new Ada.Unchecked_Deallocation
-     (Word_Array, Word_Array_Access);
+     (Mark_Bits.Word_Array, Word_Array_Access);
    type Count_Array is array (Natural range <>) of Natural;
    type Count_Array_Access is access Count_Array;
    procedure Free_Counts is new Ada.Unchecked_Deallocation
      (Count_Array, Count_Array_Access);
+   type Prefix_Access is access Mark_Bits.Count_Array;
+   procedure Free_Prefix is new Ada.Unchecked_Deallocation
+     (Mark_Bits.Count_Array, Prefix_Access);
 
    package Index_Stacks is new Ada.Containers.Vectors (Positive, Index);
 
@@ -625,37 +628,23 @@ package body Prolog.Terms is
    Kept      : Count_Array_Access := null;  --  trail entries kept up to each
    GC_Live  : Natural := 0;
    Marks    : Word_Array_Access := null;   --  a bit per cell above the floor
-   Prefix   : Count_Array_Access := null;  --  live cells before each word
+   Prefix   : Prefix_Access := null;       --  live cells before each word
    Fixed    : Word_Array_Access := null;   --  older cells already forwarded
    Pending  : Index_Stacks.Vector;
    Stats    : GC_Stats;
 
-   function Pop_Count (W : Word) return Natural is
-      X : Word := W;
-   begin
-      X := X - ((X / 2) and 16#5555_5555_5555_5555#);
-      X := (X and 16#3333_3333_3333_3333#)
-           + ((X / 4) and 16#3333_3333_3333_3333#);
-      X := (X + X / 16) and 16#0F0F_0F0F_0F0F_0F0F#;
-      return Natural ((X * 16#0101_0101_0101_0101#) / 2**56);
-   end Pop_Count;
-
-   function Bit (Off : Natural) return Word is (2 ** (Off mod 64));
-
    function Is_Marked (A : Index) return Boolean is
      (A > GC_Floor and then A <= GC_Top
-      and then (Marks (Natural (A - GC_Floor - 1) / 64)
-                and Bit (Natural (A - GC_Floor - 1))) /= 0);
+      and then Mark_Bits.Marked (Marks.all, Natural (A - GC_Floor - 1)));
 
    procedure Mark_Addr (A : Index) is
-      Off : Natural;
+      Was : Boolean;
    begin
       if A <= GC_Floor or else A > GC_Top then
          return;   --  older cells never move; a stale address is ignored
       end if;
-      Off := Natural (A - GC_Floor - 1);
-      if (Marks (Off / 64) and Bit (Off)) = 0 then
-         Marks (Off / 64) := Marks (Off / 64) or Bit (Off);
+      Mark_Bits.Set_Mark (Marks.all, Natural (A - GC_Floor - 1), Was);
+      if not Was then
          Pending.Append (A);
       end if;
    end Mark_Addr;
@@ -701,8 +690,8 @@ package body Prolog.Terms is
       GC_Top := Top;
       GC_TFloor := Natural'Min (Trail_Floor, TTop);
       GC_TTop := TTop;
-      Marks := new Word_Array'(0 .. Natural'Max (Words, 1) - 1 => 0);
-      Prefix := new Count_Array (0 .. Natural'Max (Words, 1) - 1);
+      Marks := new Mark_Bits.Word_Array'(0 .. Natural'Max (Words, 1) - 1 => 0);
+      Prefix := new Mark_Bits.Count_Array (0 .. Natural'Max (Words, 1) - 1);
       Fixed := null;
       Kept := null;
       Pending.Clear;
@@ -739,11 +728,8 @@ package body Prolog.Terms is
    end Mark_Trail;
 
    function Live_Before (A : Index) return Natural is
-      --  Live cells in GC_Floor + 1 .. A - 1.
-      Off : constant Natural := Natural (A - GC_Floor - 1);
-   begin
-      return Prefix (Off / 64) + Pop_Count (Marks (Off / 64) and (Bit (Off) - 1));
-   end Live_Before;
+     --  Live cells in GC_Floor + 1 .. A - 1.
+     (Mark_Bits.Live_Before (Marks.all, Prefix.all, Natural (A - GC_Floor - 1)));
 
    function Forward_Addr (A : Index) return Index is
    begin
@@ -788,16 +774,7 @@ package body Prolog.Terms is
       Dest : Index := GC_Floor;
    begin
       Trace;
-      --  Prefix counts.
-      declare
-         Sum : Natural := 0;
-      begin
-         for W in Marks'Range loop
-            Prefix (W) := Sum;
-            Sum := Sum + Pop_Count (Marks (W));
-         end loop;
-         GC_Live := Sum;
-      end;
+      Mark_Bits.Build_Prefix (Marks.all, Prefix.all, GC_Live);
       --  Rewrite the pointers in the survivors, in the older cells the
       --  trail names (each once), and in the trail itself.
       for A in GC_Floor + 1 .. GC_Top loop
@@ -806,7 +783,7 @@ package body Prolog.Terms is
          end if;
       end loop;
       if GC_Floor > 0 then
-         Fixed := new Word_Array'(0 .. Natural (GC_Floor - 1) / 64 => 0);
+         Fixed := new Mark_Bits.Word_Array'(0 .. Natural (GC_Floor - 1) / 64 => 0);
       end if;
       for I in 1 .. TTop loop
          declare
@@ -817,10 +794,10 @@ package body Prolog.Terms is
             else
                if E.Addr <= GC_Floor then
                   declare
-                     Off : constant Natural := Natural (E.Addr - 1);
+                     Was : Boolean;
                   begin
-                     if (Fixed (Off / 64) and Bit (Off)) = 0 then
-                        Fixed (Off / 64) := Fixed (Off / 64) or Bit (Off);
+                     Mark_Bits.Set_Mark (Fixed.all, Natural (E.Addr - 1), Was);
+                     if not Was then
                         Heap (E.Addr) := Forward (Heap (E.Addr));
                      end if;
                   end;
@@ -861,7 +838,7 @@ package body Prolog.Terms is
    procedure End_Collect is
    begin
       Free_Words (Marks);
-      Free_Counts (Prefix);
+      Free_Prefix (Prefix);
       if Fixed /= null then
          Free_Words (Fixed);
       end if;

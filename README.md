@@ -97,9 +97,9 @@ executable's command line are consulted as usual.
 
 ## SPARK
 
-Six units are written in SPARK and proved with gnatprove: no run-time
+Seven units are written in SPARK and proved with gnatprove: no run-time
 errors, plus the functional contracts below. `tools/prove.sh` runs the
-proofs (906 checks, all proved, about four minutes).
+proofs (1027 checks, all proved, about two minutes).
 
 The SPARK units hold the logic and the interpreter keeps the state:
 `Prolog.Atoms` holds one `Atom_Table` and `Prolog.Ops` one `Op_Table`,
@@ -112,6 +112,7 @@ and both call the proved operations.
 | `Prolog.Atom_Tables` (the atom table) | `Name (Intern (S)) = S`. No other atom is named S, so atoms can be compared by number. Interning never changes an existing atom's name. When the table is full, nothing changes and Id = 0. It is a chained hash table whose hash function has a recursive ghost definition. |
 | `Prolog.Op_Tables` (the operator table) | After `op/3` the operator has exactly its new definition, or none for priority 0. Every other (name, class) pair looks up as before. Kinds always match their class. `current_op/3` lists exactly the defined operators. |
 | `Prolog.Float_Layout` (float output) | Scryer's decimal and exponent layout. The text always has a `.` between two digits, so it reads back as a float, never as an integer. |
+| `Prolog.Mark_Bits` (the garbage collector's mark bitmap) | A survivor's new offset is exactly the number of marked cells before it, defined bit by bit. Each survivor moves down or stays, so sliding in order never overwrites one not yet copied. Survivors keep their order and never share an address, so saved heap tops still divide old cells from new. Setting a mark changes no other bit. |
 | `Prolog.Lexical` (character classes, quoting) | `Needs_Quotes` matches a declarative statement of the rule (solo, letter-digit, or symbol-char atom). `Quote` returns a quoted atom with no raw control characters. |
 
 Writing these found and fixed real bugs:
