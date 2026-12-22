@@ -3,7 +3,7 @@
 An ISO Prolog interpreter and compiler written in Ada 2022. The compiler
 turns a Prolog program into Ada, which GNAT builds into a standalone native
 executable. Its first job is to load the
-knowledge packs of [Lexicon Grammaticae](https://github.com/d4140n-4h3-1/Lexicon-Grammaticae)
+knowledge packs of [Encephalon](https://github.com/Encephalon-Systems/Encephalon)
 and give the same answers as Scryer Prolog, which Lexi embeds today.
 
 ## Status
