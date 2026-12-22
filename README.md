@@ -161,7 +161,9 @@ Fact tables stay data and are not part of the proof.
 
 ## Build
 
-Needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
+An [Alire](https://alire.ada.dev) crate: `alr build`, and `alr exec -- tests/run.sh`
+(the compiler test runs gprbuild, which `alr exec` puts on the PATH). Without
+Alire it needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
 
     gprbuild -P ada_prolog.gpr -j0               # optimised
     gprbuild -P ada_prolog.gpr -j0 -XBUILD=debug # assertions on

@@ -1,0 +1,15 @@
+name = "ada_prolog"
+description = "A Prolog system in Ada, with parts proved in SPARK"
+version = "0.1.0"
+authors = ["VulpesPhantasma"]
+maintainers-logins = ["VulpesPhantasma"]
+licenses = "MIT"
+website = "https://github.com/Encephalon-Systems/ada-prolog"
+tags = ["prolog", "interpreter", "logic", "spark"]
+project-files = ["ada_prolog.gpr"]
+executables = ["adaprolog"]
+
+[configuration]
+generate_ada = false
+generate_gpr = false
+generate_c = false
