@@ -98,7 +98,10 @@ package body Prolog.Compiler is
 
    --  Output buffers ---------------------------------------------------------
 
-   Code_Buf  : aliased Unbounded_String;   --  tables and clause functions
+   Code_Buf  : aliased Unbounded_String;   --  tables and clause wrappers
+   Spark_Buf : aliased Unbounded_String;   --  clause code (Compiled_Clauses body)
+   Spec_Buf  : aliased Unbounded_String;   --  its spec
+   Clause_Buf : aliased Unbounded_String;  --  one clause's statements
    Reg_Buf   : aliased Unbounded_String;   --  Register, after the atoms
    Atom_Buf  : aliased Unbounded_String;   --  Set_Atom calls
    Buf       : access Unbounded_String := Code_Buf'Access;
@@ -268,6 +271,86 @@ package body Prolog.Compiler is
       end case;
    end Build;
 
+   --  Clause code is SPARK (Prolog.Clause_API): no function has a side
+   --  effect, so a term is built bottom-up into temporaries T (N), and a
+   --  head test is a procedure with an OK result.
+
+   Temps   : Natural := 0;       --  temporaries of the clause being compiled
+   Uses_OK : Boolean := False;   --  it tests a head argument
+
+   function Operand (T : Cell) return String;
+   --  Emit statements that build T; the result names it. Every variable used
+   --  more than once must already be in V.
+
+   function New_Temp return String is
+   begin
+      Temps := Temps + 1;
+      return "T" & Img (Temps);
+   end New_Temp;
+
+   function Operand (T : Cell) return String is
+      D : constant Cell := Deref (T);
+   begin
+      case D.T is
+         when Ref =>
+            declare
+               K : constant Positive := Var_K (D);
+            begin
+               if Single (K) then
+                  declare
+                     R : constant String := New_Temp;
+                  begin
+                     PL ("New_Var (" & R & ");");
+                     return R;
+                  end;
+               end if;
+               return "V" & Img (K);
+            end;
+         when Atm =>
+            return "Atom (" & AN (D.Atom) & ")";
+         when Int =>
+            return "Int (" & Img (D.Ival) & ")";
+         when Flt =>
+            return "Flt (" & Float_Lit (D.Fval) & ")";
+         when Str =>
+            declare
+               Items : Unbounded_String;
+               N     : Natural := 0;
+               L     : Cell := D;
+            begin
+               if Is_List_Cell (D) then
+                  while Is_List_Cell (L) loop
+                     N := N + 1;
+                     Append (Items, (if N > 1 then ", " else "")
+                             & Img (N) & " => " & Operand (Arg (L, 1)));
+                     L := Deref (Arg (L, 2));
+                  end loop;
+                  declare
+                     Tail : constant String := Operand (L);
+                     R    : constant String := New_Temp;
+                  begin
+                     PL ("Mk_List ((" & To_String (Items) & "), " & Tail
+                         & ", " & R & ");");
+                     return R;
+                  end;
+               end if;
+               for I in 1 .. Arity (D) loop
+                  Append (Items, (if I > 1 then ", " else "")
+                          & Img (I) & " => " & Operand (Arg (D, I)));
+               end loop;
+               declare
+                  R : constant String := New_Temp;
+               begin
+                  PL ("Mk_Struct (" & AN (Functor (D)) & ", ("
+                      & To_String (Items) & "), " & R & ");");
+                  return R;
+               end;
+            end;
+         when others =>
+            raise Program_Error with "unexpected cell in clause";
+      end case;
+   end Operand;
+
    procedure Declare_Vars (T : Cell) is
       --  Give each variable of T that is used again a fresh value.
       D : constant Cell := Deref (T);
@@ -278,7 +361,7 @@ package body Prolog.Compiler is
                K : constant Positive := Var_K (D);
             begin
                if not Single (K) and then not Seen (K) then
-                  PL ("V (" & Img (K) & ") := New_Var;");
+                  PL ("New_Var (V" & Img (K) & ");");
                   Seen (K) := True;
                end if;
             end;
@@ -295,10 +378,13 @@ package body Prolog.Compiler is
 
    Struct_No : Natural := 0;
 
-   procedure Fail_Unless (Cond : String) is
+   procedure Fail_Unless (Call : String) is
+      --  Call is a procedure call missing its final OK argument.
    begin
-      PL ("if not " & Cond & " then");
-      PL ("   return False;");
+      Uses_OK := True;
+      PL (Call & ", OK);");
+      PL ("if not OK then");
+      PL ("   return;");
       PL ("end if;");
    end Fail_Unless;
 
@@ -334,15 +420,19 @@ package body Prolog.Compiler is
             if Single (K) then
                null;
             elsif not Seen (K) then
-               PL ("V (" & Img (K) & ") := Arg (" & Place & ");");
+               PL ("V" & Img (K) & " := Arg (" & Place & ");");
                Seen (K) := True;
             else
-               PL ("Set_Arg (" & Place & ", V (" & Img (K) & "));");
+               PL ("Set_Arg (" & Place & ", V" & Img (K) & ");");
             end if;
          end;
       else
          Declare_Vars (D);
-         PL ("Set_Arg (" & Place & ", " & To_String (Build (D)) & ");");
+         declare
+            R : constant String := Operand (D);
+         begin
+            PL ("Set_Arg (" & Place & ", " & R & ");");
+         end;
       end if;
    end Write_Arg;
 
@@ -357,23 +447,26 @@ package body Prolog.Compiler is
                if Single (K) then
                   null;
                elsif not Seen (K) then
-                  PL ("V (" & Img (K) & ") := " & E & ";");
+                  PL ("V" & Img (K) & " := " & E & ";");
                   Seen (K) := True;
                else
-                  Fail_Unless ("Unify (V (" & Img (K) & "), " & E & ")");
+                  Fail_Unless ("Unify (V" & Img (K) & ", " & E);
                end if;
             end;
          when Atm =>
-            Fail_Unless ("Get_Atom (" & E & ", A (" & AN (D.Atom) & "))");
+            Fail_Unless ("Get_Atom (" & E & ", " & AN (D.Atom));
          when Int =>
-            Fail_Unless ("Get_Int (" & E & ", " & Img (D.Ival) & ")");
+            Fail_Unless ("Get_Int (" & E & ", " & Img (D.Ival));
          when Flt =>
-            Fail_Unless ("Get_Float (" & E & ", " & Float_Lit (D.Fval) & ")");
+            Fail_Unless ("Get_Float (" & E & ", " & Float_Lit (D.Fval));
          when Str =>
             if Deeper_Than (D, Max_Depth) then
                Declare_Vars (D);
-               Fail_Unless ("Unify (" & E & "," & LF
-                            & To_String (Build (D)) & ")");
+               declare
+                  R : constant String := Operand (D);
+               begin
+                  Fail_Unless ("Unify (" & E & ", " & R);
+               end;
                return;
             end if;
             Struct_No := Struct_No + 1;
@@ -388,11 +481,11 @@ package body Prolog.Compiler is
                PL ("   " & M & " : Match_Mode;");
                PL ("begin");
                Ind := Ind + 3;
-               PL ("Get_Struct (" & E & ", A (" & AN (Functor (D)) & "), "
+               PL ("Get_Struct (" & E & ", " & AN (Functor (D)) & ", "
                    & Img (Arity (D)) & ", " & S & ", " & M & ");");
                PL ("case " & M & " is");
                PL ("   when No_Match =>");
-               PL ("      return False;");
+               PL ("      return;");
                PL ("   when Write =>");
                Ind := Ind + 6;
                PL ("null;");
@@ -518,40 +611,89 @@ package body Prolog.Compiler is
    end Emit_Table;
 
    procedure Emit_Code (Id : String; P : Pred_Access; Cs : Clause_Terms) is
+      Proc : constant String :=
+        "procedure Code_" & Id
+        & " (G : Cell; I : Positive; B : out Cell; Found : out Boolean)";
    begin
-      PL ("function Code_" & Id
-          & " (G : Cell; I : Positive; B : out Cell) return Boolean is");
+      --  The SPARK clause code.
+      Buf := Spec_Buf'Access;
+      Ind := 3;
+      PL (Proc);
+      PL ("  with Pre => Arity_Of (G) = " & Img (P.Arity) & ";");
+      PL ("--  " & Name (P.Name) & "/" & Img (P.Arity));
+      PL ("");
+      Buf := Spark_Buf'Access;
+      PL ("--  " & Name (P.Name) & "/" & Img (P.Arity));
+      PL (Proc & " is");
       PL ("begin");
+      PL ("   B := Null_Cell;");
+      PL ("   Found := False;");
       PL ("   case I is");
       for J in Cs'Range loop
          declare
             H      : constant Cell := Deref (Arg (Cs (J), 1));
             Body_T : constant Cell := Deref (Arg (Cs (J), 2));
+            Outer  : constant Natural := Ind;
          begin
             Reset_Vars;
             Struct_No := 0;
+            Temps := 0;
+            Uses_OK := False;
             Scan (H);
             Scan (Body_T);
-            PL ("      when " & Img (J) & " =>");
-            PL ("         declare");
-            PL ("            V : Cell_Array (1 .. "
-                & Img (Natural (Var_Uses.Length)) & ");");
-            PL ("         begin");
-            Ind := Ind + 12;
+            --  Statements first, into Clause_Buf: the declarations need
+            --  the count of temporaries.
+            Clause_Buf := Null_Unbounded_String;
+            Buf := Clause_Buf'Access;
+            Ind := Outer + 12;
             for I in 1 .. P.Arity loop
                Match (Arg (H, I), "Arg (G, " & Img (I) & ")");
             end loop;
             Declare_Vars (Body_T);
-            PL ("B := " & To_String (Build (Body_T)) & ";");
-            PL ("return True;");
-            Ind := Ind - 12;
+            declare
+               R : constant String := Operand (Body_T);
+            begin
+               PL ("B := " & R & ";");
+            end;
+            PL ("Found := True;");
+            Buf := Spark_Buf'Access;
+            Ind := Outer;
+            PL ("      when " & Img (J) & " =>");
+            PL ("         declare");
+            --  Separate variables, not arrays: flow analysis follows each
+            --  one, so none needs a default value.
+            for K in 1 .. Natural (Var_Uses.Length) loop
+               if not Single (K) then
+                  PL ("            V" & Img (K) & " : Cell;");
+               end if;
+            end loop;
+            for K in 1 .. Temps loop
+               PL ("            T" & Img (K) & " : Cell;");
+            end loop;
+            if Uses_OK then
+               PL ("            OK : Boolean;");
+            end if;
+            PL ("         begin");
+            Append (Spark_Buf, Clause_Buf);
             PL ("         end;");
          end;
       end loop;
       PL ("      when others =>");
-      PL ("         B := C (" & AN (Known.True_A) & ");");
-      PL ("         return False;");
+      PL ("         B := Atom (" & AN (Known.True_A) & ");");
       PL ("   end case;");
+      PL ("end Code_" & Id & ";");
+      PL ("");
+
+      --  The wrapper the database calls.
+      Buf := Code_Buf'Access;
+      PL ("function Code_" & Id
+          & " (G : Cell; I : Positive; B : out Cell) return Boolean is");
+      PL ("   R : Prolog.Clause_API.Cell;");
+      PL ("   F : Boolean;");
+      PL ("begin");
+      PL ("   Compiled_Clauses.Code_" & Id & " (To_API (G), I, R, F);");
+      PL ("   B := From_API (R);");
+      PL ("   return F;");
       PL ("end Code_" & Id & ";");
       PL ("");
    end Emit_Code;
@@ -630,6 +772,7 @@ package body Prolog.Compiler is
       Pred_Count : Natural := 0;
       Clauses    : Natural := 0;
       Tables     : Natural := 0;
+      Spark_Count : Natural := 0;
    begin
       if not Exists (Compose (Runtime_Dir, "prolog-runtime.ads")) then
          Put_Line (Standard_Error, "ada-prolog sources not found in "
@@ -638,6 +781,8 @@ package body Prolog.Compiler is
       end if;
       Prolog.Engine.Initialization_Hook := null;
       Code_Buf := Null_Unbounded_String;
+      Spark_Buf := Null_Unbounded_String;
+      Spec_Buf := Null_Unbounded_String;
       Reg_Buf := Null_Unbounded_String;
       Atom_Buf := Null_Unbounded_String;
       Atom_Num.Clear;
@@ -677,6 +822,7 @@ package body Prolog.Compiler is
                      Tables := Tables + 1;
                   else
                      Emit_Code (Id, P, Cs);
+                     Spark_Count := Spark_Count + 1;
                   end if;
                   Buf := Reg_Buf'Access;
                   Ind := 3;
@@ -747,9 +893,32 @@ package body Prolog.Compiler is
                      & "package Compiled_Program is" & LF
                      & "   procedure Register;" & LF
                      & "end Compiled_Program;" & LF));
+      --  The clause code, in SPARK: tools/prove-compiled.sh proves it.
+      Write_File
+        (Compose (Out_Dir, "compiled_clauses.ads"),
+         "--  Generated by adaprolog --compile. Do not edit." & LF
+         & "with Prolog.Clause_API; use Prolog.Clause_API;" & LF & LF
+         & "package Compiled_Clauses with SPARK_Mode is" & LF & LF
+         & Spec_Buf
+         & (if Spark_Count = 0 then "   pragma Elaborate_Body;" & LF else "")
+         & "end Compiled_Clauses;" & LF);
+      Write_File
+        (Compose (Out_Dir, "compiled_clauses.adb"),
+         "--  Generated by adaprolog --compile. Do not edit." & LF
+         & "package body Compiled_Clauses with SPARK_Mode is" & LF & LF
+         & "   --  Each clause first sets B and Found for the paths that fail." & LF
+         & "   pragma Warnings (GNATprove, Off, ""unused assignment""," & LF
+         & "                    Reason => ""B is a default for failing paths"");" & LF
+         & LF
+         & Spark_Buf
+         & "end Compiled_Clauses;" & LF);
       Write_File
         (Compose (Out_Dir, "compiled_program.adb"),
          "--  Generated by adaprolog --compile. Do not edit." & LF
+         & "with Compiled_Clauses;" & LF
+         & "with Prolog.Clause_API;" & LF
+         & "with Prolog.Clause_API.Conversions;" & LF
+         & "use Prolog.Clause_API.Conversions;" & LF
          & "with Prolog.Engine;" & LF
          & "with Prolog.Op_Tables;" & LF
          & "with Prolog.Ops;" & LF
@@ -790,6 +959,8 @@ package body Prolog.Compiler is
          & "        (""-gnat2022"", ""-O2"", ""-gnatn"", ""-gnatws"");" & LF
          & "      for Switches (""compiled_program.adb"") use" & LF
          & "        (""-gnat2022"", ""-O1"", ""-gnatws"");" & LF
+         & "      for Switches (""compiled_clauses.adb"") use" & LF
+         & "        (""-gnat2022"", ""-O1"", ""-gnatn"", ""-gnatws"");" & LF
          & "   end Compiler;" & LF & LF
          & "   package Binder is" & LF
          & "      for Default_Switches (""Ada"") use (""-Es"");" & LF
@@ -803,7 +974,8 @@ package body Prolog.Compiler is
       Put_Line (Standard_Error,
                 "compiled" & Natural'Image (Pred_Count) & " predicates,"
                 & Natural'Image (Clauses) & " clauses ("
-                & Img (Integer (Tables)) & " fact tables),"
+                & Img (Integer (Tables)) & " fact tables,"
+                & Natural'Image (Spark_Count) & " in SPARK),"
                 & Natural'Image (Natural (Atom_List.Length)) & " atoms to "
                 & Out_Dir);
       if not Build then

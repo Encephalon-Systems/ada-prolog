@@ -46,7 +46,9 @@ program already loaded. Its `initialization/1` goals run when it starts.
     bin/adaprolog --compile /tmp/zoo -o zoology knowledge/zoology/main.pl
     /tmp/zoo/zoology -g 'findall(X, carnivore(X), L), writeq(L), nl'
 
-What it generates (`OUT_DIR/compiled_program.adb`):
+What it generates (`OUT_DIR/compiled_clauses.adb`, the clause code, in
+SPARK; `OUT_DIR/compiled_program.adb`, the tables, registration and the
+wrappers that call the clause code):
 
 * **Clause heads become native code**, WAM-style. Each head argument is
   matched by `Get_Atom`, `Get_Int`, `Get_Float` or `Get_Struct`. A
@@ -54,6 +56,9 @@ What it generates (`OUT_DIR/compiled_program.adb`):
   write mode when the goal has a variable there. Repeated variables unify
   and single-use variables generate no code. Heads nested deeper than 24
   levels (long lists) are built and unified instead.
+* **Clause code is SPARK** (see "Proving compiled programs" below). No
+  function in it has a side effect: a term is built bottom-up into
+  temporaries, and each head test is a procedure with an `OK` result.
 * **Facts whose arguments are all atomic become constant tables.**
   425 of the packs' 501 predicates are tables.
 * **Bodies are built as terms** and run by the same engine as the
@@ -128,6 +133,32 @@ Writing these found and fixed real bugs:
 Moving output off Text_IO's line bookkeeping also removed a stray blank
 line that `-g` runs printed at exit.
 
+### Proving compiled programs
+
+The compiler writes each program's clause code in SPARK, against
+`Prolog.Clause_API`, a SPARK interface to the heap.
+
+    tools/prove-compiled.sh FILE.pl...
+
+proves the generated code free of run-time errors. In particular, every
+`Arg (S, I)` and `Set_Arg (S, I, V)` it contains has I within S's arity.
+Release builds do not check this: `Arg` is a raw heap read, so a compiler
+bug there would silently read or write a neighbouring term. Planting one
+(`Arg (S1, 3)` for a pair) makes the proof fail. `tests/compile.pl` gives
+367 checks, all proved, in seconds. The zoology pack's 55 non-table
+predicates give 4,671 checks, all proved, in about 85 minutes. The SPARK
+form costs no speed: naive reverse runs in the same time as with the
+previous, non-SPARK generator (15.0 s for the workload below, on the
+machine where it was measured).
+
+What is trusted rather than proved is listed in `prolog-clause_api.ads`:
+- the API body, which is the interpreter's heap;
+- that a structure's header never changes once written, so `Arity_Of`
+  takes no global state;
+- the postconditions of `Get_Struct`, `Mk_Struct` and `New_Var`.
+
+Fact tables stay data and are not part of the proof.
+
 ## Build
 
 Needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
@@ -136,6 +167,7 @@ Needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
     gprbuild -P ada_prolog.gpr -j0 -XBUILD=debug # assertions on
     tests/run.sh                                 # toplevel and compiler tests
     tools/prove.sh                               # SPARK proofs (needs gnatprove)
+    tools/prove-compiled.sh FILE.pl              # prove a compiled program
 
 After editing `src/prelude.pl`, run `tools/embed-prelude.sh` to regenerate
 `src/prolog-prelude.ads`.
