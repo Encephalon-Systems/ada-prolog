@@ -141,6 +141,63 @@ package Prolog.Terms is
 
    procedure Free (S : in out Stored);
 
+   --  Garbage collection ----------------------------------------------
+   --
+   --  Mark and slide, over the cells above a FLOOR only. Ada code outside
+   --  the run that collects (a built-in that called the solver, the
+   --  toplevel) may hold cells below the floor in its own variables, so
+   --  those never move. Sliding keeps the order of the survivors, so a
+   --  heap top saved by a choicepoint still separates older cells from
+   --  newer ones: Forward_Mark gives its new value.
+   --
+   --  Every write to an existing cell is trailed, so an older cell that
+   --  points above the floor is found through the trail, without scanning
+   --  the cells below it.
+   --
+   --  Protocol (Prolog.Engine.Collect):
+   --    Begin_Collect (Floor, Trail_Floor);
+   --    Kill_Trail (I) for each entry no choicepoint can undo;
+   --    Mark_Trail;  Mark every other root;  Compact;
+   --    replace every root R by Forward (R) (cells), Forward_Addr (A)
+   --    (addresses of cells), Forward_Mark (H) (saved heap tops),
+   --    Forward_Trail_Mark (T) (saved trail tops);
+   --    End_Collect.
+
+   procedure Begin_Collect (Floor : Index; Trail_Floor : Natural);
+   --  Trail entries above Trail_Floor may be dropped (Kill_Trail) and are
+   --  compacted; the ones below are left exactly where they are.
+   procedure Kill_Trail (I : Positive);
+   --  Entry I can no longer be undone by any choicepoint: drop it.
+   function Trail_Entry_Addr (I : Positive) return Index;
+   procedure Mark_Trail;
+   --  Mark what the remaining trail entries refer to. After Kill_Trail.
+   procedure Mark (C : Cell);
+   procedure Mark_Addr (A : Index);
+   procedure Compact;
+   function Forward (C : Cell) return Cell;
+   function Forward_Addr (A : Index) return Index;
+   function Forward_Mark (H : Index) return Index;
+   function Forward_Trail_Mark (T : Natural) return Natural;
+   procedure End_Collect;
+
+   function Low_Water return Index;
+   procedure Set_Low_Water (H : Index);
+   --  The lowest heap top since Set_Low_Water: Reset_Heap lowers it. A
+   --  run's floor is the lower of its starting top and this.
+   function Trail_Low_Water return Natural;
+   procedure Set_Trail_Low_Water (T : Natural);
+   --  The same for the trail: Undo_To lowers it.
+
+   GC_Threshold : Natural := 4_000_000;
+   --  Collect when this many cells lie above the floor. Raised after a
+   --  collection that keeps much, so a large live heap does not thrash.
+
+   type GC_Stats is record
+      Collections : Natural := 0;
+      Reclaimed   : Long_Long_Integer := 0;   --  cells
+   end record;
+   function Statistics return GC_Stats;
+
    Heap_Overflow : exception;
    Max_Heap : constant := 64_000_000;   --  cells
 

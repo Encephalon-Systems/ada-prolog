@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs tests/queries.pl through the toplevel and compares with expected.txt.
+# Runs tests/queries.pl through the toplevel and compares with expected.txt,
+# then the garbage collector tests (tests/gc.pl).
 # Variable numbers (_123) are part of the expected text, so a change in heap
 # layout shows up here too; regenerate expected.txt after checking the diff.
 #
@@ -16,6 +17,22 @@ else
   status=1
 fi
 rm -f "$out"
+
+# The garbage collector: collecting before every goal must change nothing
+# (variable numbers aside), and a long loop must run in bounded space.
+gnorm() { sed -e 's/_[0-9][0-9]*/_G/g' -e '/collected$/d'; }
+off=$(ADAPROLOG_GC_THRESHOLD=2000000000 bin/adaprolog tests/gc.pl -g main </dev/null 2>&1 | gnorm)
+on=$(ADAPROLOG_GC_THRESHOLD=1 bin/adaprolog tests/gc.pl -g main </dev/null 2>&1)
+if [ "$off" = "$(echo "$on" | gnorm)" ] && [ "$(echo "$on" | tail -1)" = collected ]; then
+  echo "ok: garbage collection ($(echo "$off" | wc -l) results)"
+else
+  diff <(echo "$off") <(echo "$on" | gnorm); echo "FAIL: garbage collection"; status=1
+fi
+if [ "$(bin/adaprolog tests/gc.pl -g long </dev/null 2>&1)" = long_loop_done ]; then
+  echo "ok: long loop in bounded heap"
+else
+  echo "FAIL: long loop"; status=1
+fi
 
 [ -n "${NO_COMPILE:-}" ] && exit $status
 dir=$(mktemp -d)

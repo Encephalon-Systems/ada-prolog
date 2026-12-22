@@ -234,8 +234,13 @@ package body Prolog.Terms is
    function Heap_Top return Index is (Top);
    function Trail_Top return Natural is (TTop);
 
+   TLow : Natural := 0;   --  see Trail_Low_Water
+
    procedure Undo_To (Mark : Natural) is
    begin
+      if Mark < TLow then
+         TLow := Mark;
+      end if;
       while TTop > Mark loop
          if Trail (TTop).Addr <= Top then
             Heap (Trail (TTop).Addr) := Trail (TTop).Old;
@@ -244,12 +249,30 @@ package body Prolog.Terms is
       end loop;
    end Undo_To;
 
+   Low : Index := 0;   --  see Low_Water
+
    procedure Reset_Heap (To : Index) is
    begin
       if To < Top then
          Top := To;
       end if;
+      if To < Low then
+         Low := To;
+      end if;
    end Reset_Heap;
+
+   function Low_Water return Index is (Low);
+   function Trail_Low_Water return Natural is (TLow);
+
+   procedure Set_Trail_Low_Water (T : Natural) is
+   begin
+      TLow := T;
+   end Set_Trail_Low_Water;
+
+   procedure Set_Low_Water (H : Index) is
+   begin
+      Low := H;
+   end Set_Low_Water;
 
    ---------------------------------------------------------------------
    --  Unification
@@ -578,5 +601,279 @@ package body Prolog.Terms is
          Free_Array (S.Code);
       end if;
    end Free;
+
+   ---------------------------------------------------------------------
+   --  Garbage collection: mark and slide above a floor
+   ---------------------------------------------------------------------
+
+   type Word is mod 2**64;
+   type Word_Array is array (Natural range <>) of Word;
+   type Word_Array_Access is access Word_Array;
+   procedure Free_Words is new Ada.Unchecked_Deallocation
+     (Word_Array, Word_Array_Access);
+   type Count_Array is array (Natural range <>) of Natural;
+   type Count_Array_Access is access Count_Array;
+   procedure Free_Counts is new Ada.Unchecked_Deallocation
+     (Count_Array, Count_Array_Access);
+
+   package Index_Stacks is new Ada.Containers.Vectors (Positive, Index);
+
+   GC_Floor : Index := 0;
+   GC_Top   : Index := 0;
+   GC_TFloor : Natural := 0;
+   GC_TTop   : Natural := 0;
+   Kept      : Count_Array_Access := null;  --  trail entries kept up to each
+   GC_Live  : Natural := 0;
+   Marks    : Word_Array_Access := null;   --  a bit per cell above the floor
+   Prefix   : Count_Array_Access := null;  --  live cells before each word
+   Fixed    : Word_Array_Access := null;   --  older cells already forwarded
+   Pending  : Index_Stacks.Vector;
+   Stats    : GC_Stats;
+
+   function Pop_Count (W : Word) return Natural is
+      X : Word := W;
+   begin
+      X := X - ((X / 2) and 16#5555_5555_5555_5555#);
+      X := (X and 16#3333_3333_3333_3333#)
+           + ((X / 4) and 16#3333_3333_3333_3333#);
+      X := (X + X / 16) and 16#0F0F_0F0F_0F0F_0F0F#;
+      return Natural ((X * 16#0101_0101_0101_0101#) / 2**56);
+   end Pop_Count;
+
+   function Bit (Off : Natural) return Word is (2 ** (Off mod 64));
+
+   function Is_Marked (A : Index) return Boolean is
+     (A > GC_Floor and then A <= GC_Top
+      and then (Marks (Natural (A - GC_Floor - 1) / 64)
+                and Bit (Natural (A - GC_Floor - 1))) /= 0);
+
+   procedure Mark_Addr (A : Index) is
+      Off : Natural;
+   begin
+      if A <= GC_Floor or else A > GC_Top then
+         return;   --  older cells never move; a stale address is ignored
+      end if;
+      Off := Natural (A - GC_Floor - 1);
+      if (Marks (Off / 64) and Bit (Off)) = 0 then
+         Marks (Off / 64) := Marks (Off / 64) or Bit (Off);
+         Pending.Append (A);
+      end if;
+   end Mark_Addr;
+
+   procedure Mark (C : Cell) is
+   begin
+      case C.T is
+         when Ref  => Mark_Addr (C.Addr);
+         when Str  => Mark_Addr (C.Fun_At);
+         when others => null;
+      end case;
+   end Mark;
+
+   --  Follow everything reachable from the pending cells. A Fun cell
+   --  keeps its whole argument block: Arg (S, I) reads Fun_At + I.
+   procedure Trace is
+      A : Index;
+   begin
+      while not Pending.Is_Empty loop
+         A := Pending.Last_Element;
+         Pending.Delete_Last;
+         declare
+            C : constant Cell := Heap (A);
+         begin
+            case C.T is
+               when Ref | Str =>
+                  Mark (C);
+               when Fun =>
+                  for I in 1 .. C.Arity loop
+                     Mark_Addr (A + I);
+                  end loop;
+               when others =>
+                  null;
+            end case;
+         end;
+      end loop;
+   end Trace;
+
+   procedure Begin_Collect (Floor : Index; Trail_Floor : Natural) is
+      Words : constant Natural := Natural (Top - Index'Min (Floor, Top) + 63) / 64;
+   begin
+      GC_Floor := Index'Min (Floor, Top);
+      GC_Top := Top;
+      GC_TFloor := Natural'Min (Trail_Floor, TTop);
+      GC_TTop := TTop;
+      Marks := new Word_Array'(0 .. Natural'Max (Words, 1) - 1 => 0);
+      Prefix := new Count_Array (0 .. Natural'Max (Words, 1) - 1);
+      Fixed := null;
+      Kept := null;
+      Pending.Clear;
+   end Begin_Collect;
+
+   procedure Kill_Trail (I : Positive) is
+   begin
+      if I > GC_TFloor and then I <= TTop then
+         Trail (I).Addr := Index'Last;
+      end if;
+   end Kill_Trail;
+
+   function Trail_Entry_Addr (I : Positive) return Index is (Trail (I).Addr);
+
+   procedure Mark_Trail is
+   begin
+      --  A trailed cell above the floor is kept (backtracking writes its
+      --  old value back), and both the old value and, for an older cell,
+      --  its present contents are roots.
+      for I in 1 .. TTop loop
+         declare
+            E : Trail_Entry renames Trail (I);
+         begin
+            if E.Addr <= GC_Top then
+               Mark_Addr (E.Addr);
+               if E.Addr <= GC_Floor then
+                  Mark (Heap (E.Addr));
+               end if;
+               Mark (E.Old);
+            end if;
+         end;
+      end loop;
+      Trace;
+   end Mark_Trail;
+
+   function Live_Before (A : Index) return Natural is
+      --  Live cells in GC_Floor + 1 .. A - 1.
+      Off : constant Natural := Natural (A - GC_Floor - 1);
+   begin
+      return Prefix (Off / 64) + Pop_Count (Marks (Off / 64) and (Bit (Off) - 1));
+   end Live_Before;
+
+   function Forward_Addr (A : Index) return Index is
+   begin
+      if A <= GC_Floor then
+         return A;
+      elsif A > GC_Top then
+         return Index'Last;   --  stale: never read, and Undo_To skips it
+      end if;
+      return GC_Floor + Index (Live_Before (A)) + 1;
+   end Forward_Addr;
+
+   function Forward_Mark (H : Index) return Index is
+   begin
+      if H <= GC_Floor then
+         return H;
+      elsif H >= GC_Top then
+         return GC_Floor + Index (GC_Live);
+      end if;
+      return GC_Floor + Index (Live_Before (H + 1));
+   end Forward_Mark;
+
+   function Forward_Trail_Mark (T : Natural) return Natural is
+   begin
+      if T <= GC_TFloor then
+         return T;
+      elsif T >= GC_TTop then
+         return GC_TFloor + Kept (GC_TTop - GC_TFloor);
+      end if;
+      return GC_TFloor + Kept (T - GC_TFloor);
+   end Forward_Trail_Mark;
+
+   function Forward (C : Cell) return Cell is
+   begin
+      case C.T is
+         when Ref  => return (T => Ref, Addr => Forward_Addr (C.Addr));
+         when Str  => return (T => Str, Fun_At => Forward_Addr (C.Fun_At));
+         when others => return C;
+      end case;
+   end Forward;
+
+   procedure Compact is
+      Dest : Index := GC_Floor;
+   begin
+      Trace;
+      --  Prefix counts.
+      declare
+         Sum : Natural := 0;
+      begin
+         for W in Marks'Range loop
+            Prefix (W) := Sum;
+            Sum := Sum + Pop_Count (Marks (W));
+         end loop;
+         GC_Live := Sum;
+      end;
+      --  Rewrite the pointers in the survivors, in the older cells the
+      --  trail names (each once), and in the trail itself.
+      for A in GC_Floor + 1 .. GC_Top loop
+         if Is_Marked (A) then
+            Heap (A) := Forward (Heap (A));
+         end if;
+      end loop;
+      if GC_Floor > 0 then
+         Fixed := new Word_Array'(0 .. Natural (GC_Floor - 1) / 64 => 0);
+      end if;
+      for I in 1 .. TTop loop
+         declare
+            E : Trail_Entry renames Trail (I);
+         begin
+            if E.Addr > GC_Top then
+               E.Addr := Index'Last;
+            else
+               if E.Addr <= GC_Floor then
+                  declare
+                     Off : constant Natural := Natural (E.Addr - 1);
+                  begin
+                     if (Fixed (Off / 64) and Bit (Off)) = 0 then
+                        Fixed (Off / 64) := Fixed (Off / 64) or Bit (Off);
+                        Heap (E.Addr) := Forward (Heap (E.Addr));
+                     end if;
+                  end;
+               end if;
+               E.Addr := Forward_Addr (E.Addr);
+               E.Old := Forward (E.Old);
+            end if;
+         end;
+      end loop;
+      --  Compact the trail above its floor: drop the dead entries.
+      Kept := new Count_Array (0 .. GC_TTop - GC_TFloor);
+      Kept (0) := 0;
+      declare
+         D : Natural := GC_TFloor;
+      begin
+         for I in GC_TFloor + 1 .. GC_TTop loop
+            if Trail (I).Addr /= Index'Last then
+               D := D + 1;
+               Trail (D) := Trail (I);
+            end if;
+            Kept (I - GC_TFloor) := D - GC_TFloor;
+         end loop;
+         TTop := D;
+      end;
+      --  Slide the survivors down, in order.
+      for A in GC_Floor + 1 .. GC_Top loop
+         if Is_Marked (A) then
+            Dest := Dest + 1;
+            Heap (Dest) := Heap (A);
+         end if;
+      end loop;
+      Top := Dest;
+      Stats.Collections := Stats.Collections + 1;
+      Stats.Reclaimed := Stats.Reclaimed
+        + Long_Long_Integer (GC_Top - GC_Floor) - Long_Long_Integer (GC_Live);
+   end Compact;
+
+   procedure End_Collect is
+   begin
+      Free_Words (Marks);
+      Free_Counts (Prefix);
+      if Fixed /= null then
+         Free_Words (Fixed);
+      end if;
+      if Kept /= null then
+         Free_Counts (Kept);
+      end if;
+      Pending.Clear;
+      --  A large survivor set raises the next threshold, so a program
+      --  with much live data does not collect after every few cells.
+      GC_Threshold := Natural'Max (GC_Threshold, 2 * GC_Live);
+   end End_Collect;
+
+   function Statistics return GC_Stats is (Stats);
 
 end Prolog.Terms;

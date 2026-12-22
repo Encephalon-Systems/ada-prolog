@@ -1,9 +1,11 @@
 with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Directories;
+with Ada.Environment_Variables;
 with Ada.Exceptions;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
+with Ada.Unchecked_Deallocation;
 with Prolog.Builtins;
 with Prolog.Database;       use Prolog.Database;
 with Prolog.Errors;         use Prolog.Errors;
@@ -84,6 +86,20 @@ package body Prolog.Engine is
 
    function C_Top return Natural is (Natural (CPs.Length));
 
+   --  The fewest frames since the current Run began (backtracking and
+   --  Reset truncate the frame stack). Frames below it belong to callers
+   --  outside the run, which hold their indices, so the collector never
+   --  moves them.
+   Frame_Low : Natural := 0;
+
+   procedure Truncate_Frames (To : Natural) is
+   begin
+      Frames.Set_Length (Ada.Containers.Count_Type (To));
+      if To < Frame_Low then
+         Frame_Low := To;
+      end if;
+   end Truncate_Frames;
+
    procedure Push_CP (CP : in out Choicepoint) is
    begin
       CP.Heap_T := Heap_Top;
@@ -103,7 +119,7 @@ package body Prolog.Engine is
    begin
       Undo_To (CP.Trail_T);
       Reset_Heap (CP.Heap_T);
-      Frames.Set_Length (Ada.Containers.Count_Type (CP.Frame_T));
+      Truncate_Frames (CP.Frame_T);
    end Restore;
 
    ---------------------------------------------------------------------
@@ -692,10 +708,194 @@ package body Prolog.Engine is
       end;
    end Handle_Throw;
 
+   ---------------------------------------------------------------------
+   --  Garbage collection (see Prolog.Terms). Only at the top of Run's
+   --  goal loop, where no Ada variable of the engine holds a cell, and
+   --  only above the run's floor. Frames and choicepoints made before
+   --  the run began refer only to cells below the floor, so they are not
+   --  roots; of the newer frames, only those a continuation can still
+   --  reach are (frames are never removed except by backtracking, so
+   --  most of a deterministic loop's frames are dead).
+   ---------------------------------------------------------------------
+
+   GC_Requested : Boolean := False;   --  garbage_collect/0
+   GC_Trace     : Boolean := False;   --  ADAPROLOG_GC_TRACE: one line per collection
+
+   type Flag_Array is array (Positive range <>) of Boolean
+     with Pack;
+   type Flag_Array_Access is access Flag_Array;
+   procedure Free_Flags is new Ada.Unchecked_Deallocation
+     (Flag_Array, Flag_Array_Access);
+
+   type Index_Array is array (Natural range <>) of Natural;
+   type Index_Array_Access is access Index_Array;
+   procedure Free_Indexes is new Ada.Unchecked_Deallocation
+     (Index_Array, Index_Array_Access);
+
+   procedure Collect (Floor : Prolog.Terms.Index; Trail_Floor : Natural;
+                      Frames0 : Natural) is
+      N_Frames : constant Natural := Natural (Frames.Length);
+      Reach    : Flag_Array_Access :=
+        new Flag_Array'(1 .. Natural'Max (N_Frames, 1) => False);
+
+      procedure Walk (From : Natural) is
+         F : Natural := From;
+      begin
+         while F > 0 and then F <= N_Frames and then not Reach (F) loop
+            Reach (F) := True;
+            Mark (Frames (F).Goal);
+            if Frames (F).Kind = Catch_Exit then
+               Mark_Addr (Frames (F).Aux);
+            end if;
+            F := Frames (F).Next;
+         end loop;
+      end Walk;
+   begin
+      GC_Requested := False;
+      if GC_Trace then
+         Ada.Text_IO.Put (Ada.Text_IO.Standard_Error,
+           "% gc: floor" & Floor'Image & " top" & Heap_Top'Image
+           & " frames" & N_Frames'Image & " (run's" & Natural'Image (N_Frames - Frames0)
+           & ") choicepoints" & C_Top'Image);
+      end if;
+      Begin_Collect (Floor, Trail_Floor);
+      --  Drop the trail entries no choicepoint can undo. Entry I matters to
+      --  the newest choicepoint older than it (heap and trail tops grow
+      --  with the choicepoint stack), and only for a cell that choicepoint
+      --  keeps. A cell at or below the floor is always kept: the caller
+      --  of this run may undo it.
+      declare
+         K : Natural := 0;
+      begin
+         for I in Trail_Floor + 1 .. Trail_Top loop
+            while K < C_Top and then CPs (K + 1).Trail_T < I loop
+               K := K + 1;
+            end loop;
+            declare
+               A : constant Prolog.Terms.Index := Trail_Entry_Addr (I);
+            begin
+               if A > Floor
+                 and then (K = 0 or else A > CPs (K).Heap_T)
+               then
+                  Kill_Trail (I);
+               end if;
+            end;
+         end loop;
+      end;
+      Mark_Trail;
+      --  Every choicepoint and every frame a continuation reaches. Those
+      --  older than the run refer only to cells below the floor (which
+      --  marking skips), except where backtracking or a cut reached back
+      --  past where the run began and pushed new ones at old indices.
+      Walk (Cur);
+      for K in 1 .. C_Top loop
+         declare
+            CP : constant Choicepoint := CPs (K);
+         begin
+            Walk (CP.Cont);
+            Mark (CP.Goal);
+            Mark (CP.Key);
+            Mark (CP.Catcher);
+            Mark (CP.Recovery);
+            if CP.Flag /= 0 then
+               Mark_Addr (CP.Flag);
+            end if;
+         end;
+      end loop;
+      Mark_Addr (Limit_Addr);
+      Mark_Addr (Owner_Addr);
+
+      Compact;
+
+      --  Frames: keep the reachable ones above Frames0, in order, and
+      --  renumber. New (F) is F's new index; for a frame count H (a
+      --  choicepoint's Frame_T), New (H) counts the kept frames up to H.
+      declare
+         New_At : Index_Array_Access :=
+           new Index_Array'(0 .. N_Frames - Frames0 => 0);
+         D : Natural := Frames0;
+         function Renumber (F : Natural) return Natural is
+           (if F <= Frames0 then F else Frames0 + New_At (F - Frames0));
+      begin
+         for F in Frames0 + 1 .. N_Frames loop
+            if Reach (F) then
+               D := D + 1;
+            end if;
+            New_At (F - Frames0) := D - Frames0;
+         end loop;
+         for F in 1 .. Frames0 loop
+            if Reach (F) then
+               declare
+                  Fr : Frame := Frames (F);
+               begin
+                  Fr.Goal := Forward (Fr.Goal);
+                  if Fr.Kind = Catch_Exit then
+                     Fr.Aux := Forward_Addr (Fr.Aux);
+                  end if;
+                  Frames.Replace_Element (F, Fr);
+               end;
+            end if;
+         end loop;
+         D := Frames0;
+         for F in Frames0 + 1 .. N_Frames loop
+            if Reach (F) then
+               declare
+                  Fr : Frame := Frames (F);
+               begin
+                  Fr.Goal := Forward (Fr.Goal);
+                  if Fr.Kind = Catch_Exit then
+                     Fr.Aux := Forward_Addr (Fr.Aux);
+                  end if;
+                  Fr.Next := Renumber (Fr.Next);
+                  D := D + 1;
+                  Frames.Replace_Element (D, Fr);
+               end;
+            end if;
+         end loop;
+         Frames.Set_Length (Ada.Containers.Count_Type (D));   --  not below Frames0
+         Cur := Renumber (Cur);
+         for K in 1 .. C_Top loop
+            declare
+               CP : Choicepoint := CPs (K);
+            begin
+               CP.Cont := Renumber (CP.Cont);
+               CP.Frame_T := Renumber (CP.Frame_T);
+               CPs.Replace_Element (K, CP);
+            end;
+         end loop;
+         Free_Indexes (New_At);
+      end;
+      for K in 1 .. C_Top loop
+         declare
+            CP : Choicepoint := CPs (K);
+         begin
+            CP.Heap_T := Forward_Mark (CP.Heap_T);
+            CP.Trail_T := Forward_Trail_Mark (CP.Trail_T);
+            CP.Goal := Forward (CP.Goal);
+            CP.Key := Forward (CP.Key);
+            CP.Catcher := Forward (CP.Catcher);
+            CP.Recovery := Forward (CP.Recovery);
+            if CP.Flag /= 0 then
+               CP.Flag := Forward_Addr (CP.Flag);
+            end if;
+            CPs.Replace_Element (K, CP);
+         end;
+      end loop;
+      Limit_Addr := Forward_Addr (Limit_Addr);
+      Owner_Addr := Forward_Addr (Owner_Addr);
+
+      End_Collect;
+      Free_Flags (Reach);
+      if GC_Trace then
+         Ada.Text_IO.Put_Line (Ada.Text_IO.Standard_Error,
+           " -> top" & Heap_Top'Image & ", next at" & Natural'Image (GC_Threshold));
+      end if;
+   end Collect;
+
    --  Run from the current frame until a Stop frame (a solution, True) or
    --  until no choicepoint above Base is left (False). With Resume, first
    --  backtrack for the next solution.
-   function Run (Base : Natural; Resume : Boolean) return Boolean is
+   function Run_Loop (Base : Natural; Resume : Boolean) return Boolean is
       Started : Boolean := not Resume;
    begin
       loop
@@ -707,6 +907,11 @@ package body Prolog.Engine is
                end if;
             end if;
             loop
+               if GC_Requested
+                 or else Heap_Top - Low_Water > Prolog.Terms.Index (GC_Threshold)
+               then
+                  Collect (Low_Water, Trail_Low_Water, Frame_Low);
+               end if;
                declare
                   F : constant Frame := Frames (Cur);
                begin
@@ -773,6 +978,34 @@ package body Prolog.Engine is
                        New_Var)));
          end;
       end loop;
+   end Run_Loop;
+
+   function Run (Base : Natural; Resume : Boolean) return Boolean is
+      Outer   : constant Prolog.Terms.Index := Low_Water;
+      Outer_T : constant Natural := Trail_Low_Water;
+      Outer_F : constant Natural := Frame_Low;
+      Result  : Boolean;
+      procedure Leave is
+      begin
+         Set_Low_Water (Prolog.Terms.Index'Min (Outer, Low_Water));
+         Set_Trail_Low_Water (Natural'Min (Outer_T, Trail_Low_Water));
+         Frame_Low := Natural'Min (Outer_F, Frame_Low);
+      end Leave;
+   begin
+      --  The floors: nothing below the heap top at entry moves, since the
+      --  caller may hold such cells, and no trail entry below the trail
+      --  top at entry moves, since the caller may undo to it.
+      --  Backtracking below them lowers them.
+      Set_Low_Water (Heap_Top);
+      Set_Trail_Low_Water (Trail_Top);
+      Frame_Low := Natural (Frames.Length);
+      Result := Run_Loop (Base, Resume);
+      Leave;
+      return Result;
+   exception
+      when others =>
+         Leave;
+         raise;
    end Run;
 
    ---------------------------------------------------------------------
@@ -793,7 +1026,7 @@ package body Prolog.Engine is
          Undo_To (S.Trail_T);
          Reset_Heap (S.Heap_T);
       end if;
-      Frames.Set_Length (Ada.Containers.Count_Type (S.Frame_T));
+      Truncate_Frames (S.Frame_T);
       Cur := S.Cur_F;
    end Reset;
 
@@ -1603,8 +1836,53 @@ package body Prolog.Engine is
 
    ---------------------------------------------------------------------
 
+   --  garbage_collect/0: collect at the next safe point (the top of the
+   --  goal loop), which comes before the next goal runs.
+   function BI_Garbage_Collect (Args : Cell_Array) return Boolean is
+      pragma Unreferenced (Args);
+   begin
+      GC_Requested := True;
+      return True;
+   end BI_Garbage_Collect;
+
+   --  statistics(garbage_collection, [Collections, CellsReclaimed])
+   --  statistics(inferences, N)
+   function BI_Statistics (Args : Cell_Array) return Boolean is
+      K : constant Cell := Deref (Args (1));
+   begin
+      if K.T = Ref then
+         Throw (Mk_Struct (Known.Error,
+                (Mk_Atom (Intern ("instantiation_error")), New_Var)));
+      elsif Is_Atom (K, Intern ("garbage_collection")) then
+         declare
+            S : constant GC_Stats := Prolog.Terms.Statistics;
+         begin
+            return Unify (Args (2),
+              Mk_List ((Mk_Int (LLI (S.Collections)), Mk_Int (S.Reclaimed)),
+                       Mk_Atom (Known.Nil)));
+         end;
+      elsif Is_Atom (K, Intern ("inferences")) then
+         return Unify (Args (2), Mk_Int (Inference_Count));
+      end if;
+      Throw (Mk_Struct (Known.Error,
+             (Mk_Struct (Intern ("domain_error"),
+                         (Mk_Atom (Intern ("statistics_key")), K)),
+              New_Var)));
+   end BI_Statistics;
+
    procedure Initialize is
    begin
+      --  ADAPROLOG_GC_THRESHOLD: cells above the floor before a collection
+      --  (tests set it low to collect constantly).
+      if Ada.Environment_Variables.Exists ("ADAPROLOG_GC_THRESHOLD") then
+         begin
+            GC_Threshold := Natural'Value
+              (Ada.Environment_Variables.Value ("ADAPROLOG_GC_THRESHOLD"));
+         exception
+            when Constraint_Error => null;
+         end;
+      end if;
+      GC_Trace := Ada.Environment_Variables.Exists ("ADAPROLOG_GC_TRACE");
       Limit_Addr := New_Var.Addr;
       Owner_Addr := New_Var.Addr;
       Set_Cell (Limit_Addr, Mk_Int (LLI'Last));
@@ -1637,6 +1915,8 @@ package body Prolog.Engine is
       Register ("halt", 0, BI_Halt'Access);
       Register ("halt", 1, BI_Halt'Access);
       Register ("throw", 1, BI_Throw'Access);
+      Register ("garbage_collect", 0, BI_Garbage_Collect'Access);
+      Register ("statistics", 2, BI_Statistics'Access);
       Prolog.Builtins.Install;
       Consult_Text (Prolog.Prelude.Text, "prelude", Library => True);
    end Initialize;

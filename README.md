@@ -159,6 +159,25 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
 * `Prolog.Terms`: a heap of tagged cells (variable, atom, integer, float,
   structure header, functor) with a trail, so any cell, including global
   flags, can be undone on backtracking.
+* Garbage collection: mark and slide, in `Prolog.Terms` (marking,
+  forwarding, compaction) and `Prolog.Engine.Collect` (roots). It runs at
+  the top of the goal loop, when no Ada variable holds a cell, and only
+  above a floor: the heap top when the current `Run` began, lowered by
+  backtracking. Built-ins that call the solver (`findall/3`, `catch/3`,
+  ...) may keep cells below the floor in Ada variables, so those cells
+  never move. Writes to existing cells are always trailed, so the trail
+  lists every older cell that points above the floor. Roots are the
+  frames a continuation can still reach, the choicepoints, and the trail.
+  A trail entry is dropped when no choicepoint could undo it. Sliding
+  keeps the order of the surviving cells, so a choicepoint's saved heap
+  top still divides older cells from newer ones. Unreachable frames are
+  dropped too, so a long deterministic recursion runs in bounded space.
+  It collects when 4M cells lie above the floor, or twice the cells that
+  survived the last collection if that is more.
+  `ADAPROLOG_GC_THRESHOLD=N` changes the 4M (the stress tests use 1).
+  `ADAPROLOG_GC_TRACE=1` prints one line per collection.
+  `garbage_collect/0` forces a collection, and
+  `statistics(garbage_collection, [Count, CellsReclaimed])` reports totals.
 * `Prolog.Reader`: tokenizer and operator-precedence parser.
   `double_quotes` defaults to `chars`, as in Scryer.
 * `Prolog.Writer`: `write`, `writeq`, `write_canonical`, with Scryer's
@@ -184,8 +203,9 @@ solution. Exit status is 1 if a file failed to load or a goal failed.
 
 ## Limitations
 
-* No garbage collection: the heap only shrinks on backtracking. The heap
-  holds up to 64M cells.
+* The heap holds up to 64M live cells. Collection runs only between
+  goals, so a single built-in that builds a huge term (`length(L, 100000000)`)
+  can still overflow it. Atoms are never collected.
 * Integers are 64-bit; overflow raises
   `evaluation_error(int_overflow)` where Scryer would return a bignum.
   No rationals. As in Scryer, `**` always returns a float and `^` stays
