@@ -166,10 +166,15 @@ An [Alire](https://alire.ada.dev) crate: `alr build`, and `alr exec -- tests/run
 Alire it needs GNAT and gprbuild (Debian/Ubuntu: `apt install gnat gprbuild`).
 
     gprbuild -P ada_prolog.gpr -j0               # optimised
-    gprbuild -P ada_prolog.gpr -j0 -XBUILD=debug # assertions on
+    gprbuild -P ada_prolog.gpr -j0 -XBUILD=debug # assertions and container checks on
     tests/run.sh                                 # toplevel and compiler tests
     tools/prove.sh                               # SPARK proofs (needs gnatprove)
     tools/prove-compiled.sh FILE.pl              # prove a compiled program
+
+Release builds read `release.adc`, which suppresses the containers'
+tampering checks: with them every element reference into the clause
+database and the engine's stacks was a controlled object, finalized on each
+access. Debug builds keep them, and the test suites pass there.
 
 After editing `src/prelude.pl`, run `tools/embed-prelude.sh` to regenerate
 `src/prolog-prelude.ads`.

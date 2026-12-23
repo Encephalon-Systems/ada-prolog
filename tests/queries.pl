@@ -41,3 +41,4 @@ assertz(ap(1)), assertz(ap(2)), findall(X, (ap(X), Y is X + 10, asserta(ap(Y))),
 findall(X, (retract(ap(X)), X < 10, Y is X + 20, asserta(ap(Y))), L), findall(X-B, (clause(ap(X), B), asserta(ap(0))), M).
 X = (\+ is(a, b, c)), Y = (\+ is(a, b)), Z = (- is(a, b)), W = (\+ =(a, b)), V = (\+ mod(a, b)).
 X = -((a, b)), Y = -((a is b)), Z = \+((a, b)), writeq(X-Y-Z), nl.
+catch(term_to_atom(T, 'p zz q'), E, true), (var(E) -> R0 = parsed ; R0 = error), op(700, xfx, zz), term_to_atom(U, 'p zz q'), U =.. L, op(0, xfx, zz), catch(term_to_atom(V, 'p zz q'), F, true), (var(F) -> R1 = parsed ; R1 = error).

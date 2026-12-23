@@ -15,6 +15,7 @@ project Ada_Prolog is
             for Default_Switches ("Ada") use Common & ("-g", "-O0", "-gnata");
          when "release" =>
             for Default_Switches ("Ada") use Common & ("-O2", "-gnatn");
+            for Local_Configuration_Pragmas use "release.adc";
       end case;
    end Compiler;
 

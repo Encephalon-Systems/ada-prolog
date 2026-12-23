@@ -1,0 +1,9 @@
+--  Configuration pragmas for release builds (ada_prolog.gpr, BUILD=release).
+--
+--  Tampering checks make every container element reference a controlled
+--  object, finalized on every access: in the clause database and the
+--  engine's frame and choicepoint stacks that was several per cent of the
+--  run time. They guard against changing a container while a reference into
+--  it is held. Debug builds (BUILD=debug) keep them, and the test suites run
+--  there too; index checks stay on in both.
+pragma Suppress (Tampering_Check);

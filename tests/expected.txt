@@ -98,3 +98,5 @@ no more.
 - (a,b)- - (a is b)-(\+ (a,b))
 X = - (a,b), Y = - (a is b), Z = \+ (a,b) ;
 no more.
+T = _1291, E = error(syntax_error('1: operator expected'),_1377), R0 = error, U = zz(p,q), L = [zz,p,q], V = _1331, F = error(syntax_error('1: operator expected'),_1396), R1 = error ;
+no more.

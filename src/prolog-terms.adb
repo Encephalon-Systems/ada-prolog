@@ -282,17 +282,39 @@ package body Prolog.Terms is
    type Pair is record
       A, B : Cell;
    end record;
-   package Pair_Stacks is new Ada.Containers.Vectors (Positive, Pair);
+   --  Unify's pending pairs: one array for every call, grown by doubling.
+   --  A vector local to Unify allocated on its first push and freed on
+   --  every return, which was a tenth of the run time; Unify never
+   --  re-enters (Bind only records), so one stack serves.
+   type Pair_Array is array (Positive range <>) of Pair;
+   type Pair_Array_Access is access Pair_Array;
+   procedure Free is new Ada.Unchecked_Deallocation (Pair_Array, Pair_Array_Access);
+   Work : Pair_Array_Access := new Pair_Array (1 .. 1024);
 
    function Unify (A, B : Cell) return Boolean is
-      Stack : Pair_Stacks.Vector;
+      Depth : Natural := 1;
       X, Y  : Cell;
+
+      procedure Push (P : Pair) with Inline is
+      begin
+         if Depth = Work'Last then
+            declare
+               Bigger : constant Pair_Array_Access := new Pair_Array (1 .. 2 * Work'Last);
+            begin
+               Bigger (1 .. Depth) := Work (1 .. Depth);
+               Free (Work);
+               Work := Bigger;
+            end;
+         end if;
+         Depth := Depth + 1;
+         Work (Depth) := P;
+      end Push;
    begin
-      Stack.Append (Pair'(A, B));
-      while not Stack.Is_Empty loop
-         X := Deref (Stack.Last_Element.A);
-         Y := Deref (Stack.Last_Element.B);
-         Stack.Delete_Last;
+      Work (1) := Pair'(A, B);
+      while Depth > 0 loop
+         X := Deref (Work (Depth).A);
+         Y := Deref (Work (Depth).B);
+         Depth := Depth - 1;
          if X.T = Ref then
             if Y.T = Ref then
                if X.Addr /= Y.Addr then
@@ -335,8 +357,7 @@ package body Prolog.Terms is
                            return False;
                         end if;
                         for I in reverse 1 .. FX.Arity loop
-                           Stack.Append
-                             (Pair'(Heap (X.Fun_At + I), Heap (Y.Fun_At + I)));
+                           Push (Pair'(Heap (X.Fun_At + I), Heap (Y.Fun_At + I)));
                         end loop;
                      end;
                   end if;

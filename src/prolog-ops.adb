@@ -4,8 +4,30 @@ package body Prolog.Ops is
 
    Current : T.Op_Table := T.Empty;
 
+   --  A cache in front of the proved table, which is searched linearly: the
+   --  reader asks about nearly every atom it reads, and most are not
+   --  operators. Direct-mapped by atom id; Define empties it.
+   type Defs is array (Op_Class) of Op_Def;
+   type Slot is record
+      Name  : Atom_Id := 0;
+      Valid : Boolean := False;
+      Found : Defs;
+   end record;
+   Slots : constant := 4096;
+   Cache : array (0 .. Slots - 1) of Slot;
+
+   function Cached (Name : Atom_Id) return Defs is
+      S : Slot renames Cache (Natural (Name) mod Slots);
+   begin
+      if not (S.Valid and then S.Name = Name) then
+         S := (Name => Name, Valid => True,
+               Found => [for C in Op_Class => T.Lookup (Current, Name, C)]);
+      end if;
+      return S.Found;
+   end Cached;
+
    function Lookup (Name : Atom_Id; Class : Op_Class) return Op_Def is
-     (T.Lookup (Current, Name, Class));
+     (Cached (Name) (Class));
 
    procedure Define (Name : Atom_Id; Priority : Natural; Kind : Op_Type) is
    begin
@@ -13,10 +35,13 @@ package body Prolog.Ops is
          Prolog.Errors.Resource_Error ("operators");
       end if;
       T.Define (Current, Name, Priority, Kind);
+      for S of Cache loop
+         S.Valid := False;
+      end loop;
    end Define;
 
    function Is_Op (Name : Atom_Id) return Boolean is
-     (T.Is_Op (Current, Name));
+     (for some D of Cached (Name) => D.Priority > 0);
 
    function All_Ops return Op_List is (T.All_Ops (Current));
 
